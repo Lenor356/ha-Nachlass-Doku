@@ -1,0 +1,122 @@
+"""Befunde und ihre Sicherheit."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+
+from helpers import edge, obj, objects
+
+from custom_components.hausbuch.analyse.findings import FindingBuilder
+from custom_components.hausbuch.analyse.graph import Graph
+from custom_components.hausbuch.models import Missing, Ref, RefResult, Wait
+
+NOW = datetime(2026, 6, 1, tzinfo=UTC)
+
+
+def build(items: dict[str, Any], results: Any = None, edges: Any = (), **extra: Any) -> dict:
+    options: dict[str, Any] = {
+        "language": "de",
+        "now": NOW,
+        "disabled_entities": set(),
+        "states": {},
+        "unavailable_since": {},
+        "mentions": set(),
+        "exposed": set(),
+        "sources_complete": True,
+        "configs": {},
+        "broken": set(),
+        "ignored": {},
+    } | extra
+    found = FindingBuilder(items, results or {}, Graph(edges), **options).build()
+    return {f["rule"]: f for f in found}
+
+
+def test_missing_entity() -> None:
+    result = RefResult(missing=[Missing("light.weg", "entity", "actions[0]")])
+    finding = build(objects("automation.a"), {"automation.a": result})["missing_entity"]
+    assert (finding["severity"], finding["certainty"]) == ("warning", "high")
+    assert "light.weg" in finding["detail"]
+    result.missing = [Missing("light.weg", "entity", "actions[0]", "high", True)]
+    finding = build(objects("automation.a"), {"automation.a": result})["missing_entity"]
+    assert finding["severity"] == "info"
+
+
+def test_long_waits_only() -> None:
+    items = objects("automation.a")
+    short = RefResult(waits=[Wait("delay", 300, "actions[0]")])
+    assert "long_wait" not in build(items, {"automation.a": short})
+    long = RefResult(waits=[Wait("delay", 7200, "actions[0]")])
+    assert build(items, {"automation.a": long})["long_wait"]["certainty"] == "high"
+    long.has_start_trigger = True
+    assert build(items, {"automation.a": long})["long_wait"]["certainty"] == "medium"
+
+
+def test_timer_restore() -> None:
+    items = objects("timer.t", "automation.a")
+    edges = [edge("automation.a", "timer.t", "controls")]
+    config = {"duration": "1:00:00"}
+    assert "timer_restore" in build(items, edges=edges, configs={"timer.t": config})
+    for safe in ({**config, "restore": True}, {"duration": "0:01:00"}, {}):
+        assert "timer_restore" not in build(items, edges=edges, configs={"timer.t": safe})
+
+
+def test_unused_helper() -> None:
+    items = objects("input_boolean.x")
+    assert build(items)["unused_helper"]["certainty"] == "medium"
+    assert build(items, sources_complete=False)["unused_helper"]["certainty"] == "low"
+    assert "unused_helper" not in build(items, mentions={"input_boolean.x"})
+    assert "unused_helper" not in build(items, exposed={"input_boolean.x"})
+    text = str(build(items)["unused_helper"]).lower()
+    assert "lösch" not in text
+    assert "entfern" not in text
+
+
+def test_opposite() -> None:
+    items = objects("automation.a", "automation.b")
+    results = {
+        "automation.a": RefResult(trigger_keys={"state:x:on"}, switches={("light.l", "on")}),
+        "automation.b": RefResult(trigger_keys={"state:x:on"}, switches={("light.l", "off")}),
+    }
+    assert build(items, results)["opposite"]["certainty"] == "low"
+    results["automation.b"].trigger_keys = {"state:x:off"}
+    assert "opposite" not in build(items, results)
+
+
+def test_states_of_automations() -> None:
+    assert "disabled" in build(objects(obj("automation.a", state="off")))
+    assert "never" in build(objects(obj("automation.a", last_triggered=None)))
+    found = build(objects(obj("automation.a", state="unavailable")), broken={"automation.a"})
+    assert set(found) == {"broken"}
+
+
+def test_unavailable() -> None:
+    items = objects("automation.a", "sensor.s")
+    edges = [edge("automation.a", "sensor.s", "reads")]
+
+    def certainty(days: float, attributes: Any = None) -> str:
+        state = SimpleNamespace(state="unavailable", attributes=attributes or {})
+        since = {"sensor.s": (NOW - timedelta(days=days)).isoformat()}
+        found = build(items, edges=edges, states={"sensor.s": state}, unavailable_since=since)
+        return found["unavailable"]["certainty"]
+
+    assert certainty(0) == "low"
+    assert certainty(2) == "medium"
+    assert certainty(30) == "high"
+    assert certainty(0, {"restored": True}) == "high"
+
+
+def test_disabled_target_ignore_and_stable_id() -> None:
+    items = objects("automation.a")
+    results = {"automation.a": RefResult(refs=[Ref("light.l", "controls", "actions[0]")])}
+    first = build(items, results, disabled_entities={"light.l"})["disabled_target"]
+    items["automation.a"]["name"] = "Neuer Name"
+    second = build(items, results, disabled_entities={"light.l"}, ignored={first["id"]: {}})
+    assert second["disabled_target"]["id"] == first["id"]
+    assert second["disabled_target"]["ignored"]
+
+
+def test_english() -> None:
+    title = build(objects(obj("automation.a", state="off")), language="en")["disabled"]["title"]
+    assert title == "“automation.a” is turned off"

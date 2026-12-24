@@ -1,0 +1,318 @@
+"""Deutsche und englische Texte der Auswertung."""
+
+from __future__ import annotations
+
+from typing import Any
+
+_TEXTS: dict[str, tuple[str, str]] = {
+    # Kapitel
+    "rest": ("Sonstiges", "Miscellaneous"),
+    "theme.heating": ("Heizung und Klima", "Heating and climate"),
+    "theme.light": ("Licht", "Lighting"),
+    "theme.security": ("Sicherheit", "Security"),
+    "theme.energy": ("Energie", "Energy"),
+    "theme.shade": ("Rollläden und Beschattung", "Blinds and shading"),
+    "theme.media": ("Medien", "Media"),
+    "theme.garden": ("Garten", "Garden"),
+    "theme.voice": ("Sprachsteuerung", "Voice control"),
+    "theme.system": ("System", "System"),
+    # Bedienung
+    "op.dashboard": (
+        "Im Dashboard „{dashboard}“, Ansicht „{view}“: {names}",
+        "On dashboard “{dashboard}”, view “{view}”: {names}",
+    ),
+    "op.switch": ("Schalter „{name}“ in Home Assistant", "Switch “{name}” in Home Assistant"),
+    "op.button": (
+        "Taster oder Gerät „{name}“ löst „{object}“ aus",
+        "Button or device “{name}” starts “{object}”",
+    ),
+    "op.number": ("Wert „{name}“ einstellen", "Set the value “{name}”"),
+    "op.select": ("Auswahl „{name}“ umstellen", "Change the selection “{name}”"),
+    "op.time": ("Zeit „{name}“ einstellen", "Set the time “{name}”"),
+    "op.text": ("Text „{name}“ eintragen", "Enter the text “{name}”"),
+    "op.press": ("Knopf „{name}“ in Home Assistant drücken", "Press “{name}” in Home Assistant"),
+    "op.script": ("Skript „{name}“ von Hand starten", "Start the script “{name}” by hand"),
+    "op.scene": ("Szene „{name}“ von Hand aktivieren", "Activate the scene “{name}” by hand"),
+    "op.automatic.more": (
+        "{count} weitere Automationen laufen von selbst",
+        "{count} more automations run on their own",
+    ),
+    "op.voice": (
+        "Sprachbefehl „{command}“ startet „{object}“",
+        "Voice command “{command}” starts “{object}”",
+    ),
+    "op.automatic": ("„{object}“ läuft von selbst", "“{object}” runs on its own"),
+    "op.tag": ("NFC-Tag startet „{object}“", "NFC tag starts “{object}”"),
+    "more": ("und {count} weitere", "and {count} more"),
+    # Grenzen
+    "limit.prefix": ("Hier endet die Sicht: {what}", "The view ends here: {what}"),
+    "limit.mqtt": (
+        "MQTT-Topic {value}. Was dort sendet oder empfängt, weiß Home Assistant nicht.",
+        "MQTT topic {value}. Home Assistant does not know who sends or receives there.",
+    ),
+    "limit.modbus": (
+        "Modbus-Register {value}. Die Wirkung steht in der Anleitung des Geräts.",
+        "Modbus register {value}. Its effect is described in the device manual.",
+    ),
+    "limit.knx": (
+        "KNX-Gruppenadresse {value}. Direkte Verknüpfungen auf dem Bus stehen nur im ETS-Projekt.",
+        "KNX group address {value}. Direct links on the bus are only in the ETS project.",
+    ),
+    "limit.http": (
+        "Aufruf eines Dienstes im Netz ({value}).",
+        "Call to a network service ({value}).",
+    ),
+    "limit.webhook": (
+        "Ein Aufruf von außen über einen Webhook.",
+        "A call from outside through a webhook.",
+    ),
+    "limit.shell": ("Systembefehl {value}.", "Shell command {value}."),
+    "limit.pyscript": (
+        "pyscript-Dienst {value} mit eigenem Programmcode.",
+        "pyscript service {value} with its own code.",
+    ),
+    "limit.python_script": (
+        "Python-Skript {value} mit eigenem Programmcode.",
+        "Python script {value} with its own code.",
+    ),
+    "limit.event": (
+        "Ereignis {value}. Sender oder Empfänger können außerhalb von Home Assistant liegen.",
+        "Event {value}. Its sender or receiver may be outside Home Assistant.",
+    ),
+    "limit.addon": ("Add-on {value}.", "Add-on {value}."),
+    "limit.dynamic": (
+        "„{object}“ setzt Namen erst beim Ausführen zusammen ({value}).",
+        "“{object}” builds names only at run time ({value}).",
+    ),
+    "limit.flow": (
+        "Das Schaubild zeigt die {shown} wichtigsten von {total} Teilen.",
+        "The diagram shows the {shown} most important of {total} parts.",
+    ),
+    "limit.scene": (
+        "Szene „{object}“ kommt von einer Integration, ihr Inhalt ist nicht einsehbar.",
+        "Scene “{object}” is provided by an integration, its content is not visible.",
+    ),
+    # Befunde: Titel, Erklärung, Prüfschritt
+    "missing_entity.title": (
+        "„{object}“ verweist auf etwas, das es nicht gibt",
+        "“{object}” refers to something that does not exist",
+    ),
+    "missing_entity.detail": (
+        "{kind} {ref} ist in Home Assistant nicht vorhanden (Stelle: {where}).",
+        "{kind} {ref} does not exist in Home Assistant (at {where}).",
+    ),
+    "missing_entity.check": (
+        "Öffnen und nachsehen, ob das Ziel umbenannt oder entfernt wurde.",
+        "Open it and check whether the target was renamed or removed.",
+    ),
+    "kind.entity": ("Die Entität", "The entity"),
+    "kind.device": ("Das Gerät", "The device"),
+    "kind.area": ("Der Bereich", "The area"),
+    "kind.floor": ("Die Etage", "The floor"),
+    "kind.label": ("Das Label", "The label"),
+    "kind.script": ("Das Skript", "The script"),
+    "kind.service": ("Die Aktion", "The action"),
+    "disabled_target.title": (
+        "„{object}“ benutzt eine abgeschaltete Entität",
+        "“{object}” uses a disabled entity",
+    ),
+    "disabled_target.detail": (
+        "{ref} ist in Home Assistant deaktiviert und liefert keine Werte.",
+        "{ref} is disabled in Home Assistant and provides no values.",
+    ),
+    "disabled_target.check": (
+        "Unter Einstellungen → Geräte & Dienste → Entitäten nachsehen, ob das gewollt ist.",
+        "Check under Settings → Devices & services → Entities whether this is intended.",
+    ),
+    "long_wait.title": (
+        "Wartezeit in „{object}“ übersteht keinen Neustart",
+        "Waiting time in “{object}” does not survive a restart",
+    ),
+    "long_wait.detail": (
+        "{kind} von {duration} ({where}) läuft nur im Arbeitsspeicher. Startet Home Assistant in dieser Zeit neu, ist sie verloren.",
+        "{kind} of {duration} ({where}) runs in memory only. If Home Assistant restarts in the meantime, it is lost.",
+    ),
+    "long_wait.check": (
+        "Überlegen, was passiert, wenn der Rest nie ausgeführt wird. Beim Neustart prüfen, ob etwas eingeschaltet bleibt.",
+        "Consider what happens if the rest never runs. After a restart, check whether something stays on.",
+    ),
+    "wait.delay": ("Eine Pause", "A delay"),
+    "wait.wait": ("Ein Warten", "A wait"),
+    "wait.for": ("Eine Haltezeit", "A holding time"),
+    "timer_restore.title": (
+        "Timer „{object}“ geht bei einem Neustart verloren",
+        "Timer “{object}” is lost on restart",
+    ),
+    "timer_restore.detail": (
+        "Die Wiederherstellung ist nicht eingeschaltet. Nach einem Neustart läuft der Timer nicht weiter.",
+        "Restoring is not enabled. After a restart the timer does not continue.",
+    ),
+    "timer_restore.check": (
+        "Im Helfer nachsehen, ob „Wiederherstellen“ gewünscht ist.",
+        "Check in the helper whether “Restore” is wanted.",
+    ),
+    "unused_helper.title": (
+        "Für „{object}“ wurde keine Verwendung gefunden",
+        "No use was found for “{object}”",
+    ),
+    "unused_helper.detail": (
+        "Weder Automationen, Skripte, Szenen, Dashboards noch andere gelesene Konfiguration nennen diesen Helfer. Er kann trotzdem gebraucht werden, etwa von einer App, einem Add-on oder von Hand.",
+        "No automation, script, scene, dashboard or other configuration read here mentions this helper. It may still be needed, for example by an app, an add-on or by hand.",
+    ),
+    "unused_helper.check": (
+        "Den Besitzer fragen oder eine Notiz ergänzen, wofür er da ist.",
+        "Ask the owner or add a note about its purpose.",
+    ),
+    "opposite.title": (
+        "„{object}“ und „{other}“ schalten gegensätzlich",
+        "“{object}” and “{other}” switch in opposite directions",
+    ),
+    "opposite.detail": (
+        "Beide reagieren auf denselben Auslöser ({trigger}); eine schaltet {ref} ein, die andere aus. Mit passenden Bedingungen kann das richtig sein.",
+        "Both react to the same trigger ({trigger}); one turns {ref} on, the other off. With suitable conditions this can be correct.",
+    ),
+    "opposite.check": (
+        "Die Bedingungen beider Abläufe vergleichen.",
+        "Compare the conditions of both.",
+    ),
+    "disabled.title": ("„{object}“ ist ausgeschaltet", "“{object}” is turned off"),
+    "disabled.detail": (
+        "Diese Automation läuft zurzeit nicht. Ob das Absicht ist, steht nirgends.",
+        "This automation is currently not running. Whether that is intended is not documented.",
+    ),
+    "disabled.check": (
+        "Eine Notiz ergänzen, warum sie aus ist, zum Beispiel nur im Winter gebraucht.",
+        "Add a note explaining why it is off, for example only needed in winter.",
+    ),
+    "never.title": ("„{object}“ hat noch nie ausgelöst", "“{object}” has never been triggered"),
+    "never.detail": (
+        "Home Assistant kennt keinen Auslösezeitpunkt. Das ist normal bei neuen oder seltenen Fällen wie Rauch oder Wasser.",
+        "Home Assistant knows no trigger time. This is normal for new or rare cases such as smoke or water.",
+    ),
+    "never.check": (
+        "Prüfen, ob der Auslöser überhaupt eintreten kann.",
+        "Check whether the trigger can occur at all.",
+    ),
+    "broken.title": ("„{object}“ konnte nicht geladen werden", "“{object}” could not be loaded"),
+    "broken.detail": (
+        "Home Assistant hat diesen Ablauf wegen eines Fehlers in der Konfiguration abgelehnt. Er läuft nicht.",
+        "Home Assistant rejected it because of an error in its configuration. It does not run.",
+    ),
+    "broken.check": (
+        "Unter Einstellungen → System → Protokolle die Fehlermeldung lesen.",
+        "Read the error message under Settings → System → Logs.",
+    ),
+    "unavailable.title": ("„{name}“ ist nicht verfügbar", "“{name}” is unavailable"),
+    "unavailable.detail.now": (
+        "{ref} war beim Erstellen des Hausbuchs nicht erreichbar. Benutzt wird es von: {users}.",
+        "{ref} was not reachable when the house book was created. It is used by: {users}.",
+    ),
+    "unavailable.detail.since": (
+        "{ref} ist seit mindestens {days} Tagen nicht erreichbar. Benutzt wird es von: {users}.",
+        "{ref} has been unreachable for at least {days} days. It is used by: {users}.",
+    ),
+    "unavailable.detail.restored": (
+        "{ref} steht noch in der Liste, wird aber von keiner Integration mehr geliefert. Benutzt wird es von: {users}.",
+        "{ref} is still listed but no integration provides it any more. It is used by: {users}.",
+    ),
+    "unavailable.check": (
+        "Batterie, Strom und Netzwerk des Geräts prüfen.",
+        "Check the battery, power and network of the device.",
+    ),
+    "duration.hours": ("{value} Stunden", "{value} hours"),
+    "duration.minutes": ("{value} Minuten", "{value} minutes"),
+    # Fragen
+    "question.reason": ("Warum gibt es „{name}“?", "Why does “{name}” exist?"),
+    "question.guess": (
+        "Stimmt diese Vermutung zu „{name}“?",
+        "Is this guess about “{name}” correct?",
+    ),
+    "question.chapter": (
+        "Zu welchem Thema gehören die Teile in „{name}“?",
+        "Which topic do the parts in “{name}” belong to?",
+    ),
+    # Änderungen
+    "change.name": ("Name", "Name"),
+    "change.file": ("Fundort", "Location"),
+    "change.area": ("Bereich", "Area"),
+    "change.id": ("Kennung", "ID"),
+    "change.state": ("Zustand", "State"),
+    "change.more": ("Weitere Unterschiede", "Further differences"),
+    # Abdeckung
+    "cov.auto": (
+        "wird von Home Assistant automatisch erzeugt",
+        "is generated automatically by Home Assistant",
+    ),
+    "cov.strategy": (
+        "Automatisch erzeugte Ansichten in: {names}",
+        "Automatically generated views in: {names}",
+    ),
+    "cov.dashboard_error": ("nicht lesbar: {names}", "not readable: {names}"),
+    "cov.no_config": (
+        "{count} Objekte ohne lesbare Konfiguration",
+        "{count} objects without readable configuration",
+    ),
+    "cov.object_errors": (
+        "{count} Objekte konnten nicht ausgewertet werden: {names}",
+        "{count} objects could not be analysed: {names}",
+    ),
+    "cov.yaml_missing": ("configuration.yaml nicht gefunden", "configuration.yaml not found"),
+    "cov.yaml_error": (
+        "YAML-Konfiguration nicht lesbar ({error}). Datei, Zeile und Kommentare fehlen teilweise.",
+        "YAML configuration not readable ({error}). File, line and comments are partly missing.",
+    ),
+    "cov.external": (
+        "Hat eine eigene Logik, die hier nicht gelesen wird.",
+        "Has its own logic that is not read here.",
+    ),
+    "cov.pyscript": ("{count} Dateien mit Fehlern", "{count} files with errors"),
+}
+
+COVERAGE_NAMES: dict[str, tuple[str, str]] = {
+    "states": ("Zustände", "States"),
+    "entities": ("Entitäten", "Entities"),
+    "devices": ("Geräte", "Devices"),
+    "areas": ("Bereiche", "Areas"),
+    "floors": ("Etagen", "Floors"),
+    "labels": ("Labels", "Labels"),
+    "integrations": ("Integrationen", "Integrations"),
+    "services": ("Aktionen", "Actions"),
+    "categories": ("Kategorien", "Categories"),
+    "automation": ("Automationen", "Automations"),
+    "script": ("Skripte", "Scripts"),
+    "scene": ("Szenen", "Scenes"),
+    "helper": ("Helfer", "Helpers"),
+    "bindings": ("MQTT und Modbus", "MQTT and Modbus"),
+    "dashboards": ("Dashboards", "Dashboards"),
+    "yaml": ("YAML-Dateien", "YAML files"),
+    "secrets": ("Geheimnisse", "Secrets"),
+    "pyscript": ("pyscript", "pyscript"),
+    "analysis": ("Auswertung", "Analysis"),
+}
+
+
+_COUNTED = frozenset({"count", "days", "shown", "total"})
+
+
+def grouped(language: str, value: Any) -> str:
+    """Anzahl mit Tausendertrennung der Sprache."""
+    if not isinstance(value, int):
+        return str(value)
+    return f"{value:,}".replace(",", "." if language == "de" else ",")
+
+
+def t(language: str, key: str, **values: Any) -> str:
+    """Text in der gewünschten Sprache."""
+    texts = _TEXTS.get(key)
+    if texts is None:
+        return key
+    text = texts[0 if language == "de" else 1]
+    for name in _COUNTED & values.keys():
+        values[name] = grouped(language, values[name])
+    return text.format(**values) if values else text
+
+
+def coverage_name(language: str, source: str) -> str:
+    """Lesbarer Name einer Quelle."""
+    names = COVERAGE_NAMES.get(source)
+    return names[0 if language == "de" else 1] if names else source

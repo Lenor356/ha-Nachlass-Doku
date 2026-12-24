@@ -1,0 +1,15 @@
+{
+  "domain": "hausbuch",
+  "name": "Hausbuch",
+  "after_dependencies": ["ai_task", "automation", "knx", "modbus", "mqtt", "script"],
+  "codeowners": ["@Lenor356"],
+  "config_flow": true,
+  "dependencies": ["frontend", "http", "lovelace", "panel_custom", "websocket_api"],
+  "documentation": "https://github.com/Lenor356/ha-Nachlass-Doku",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/Lenor356/ha-Nachlass-Doku/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

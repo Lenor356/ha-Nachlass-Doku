@@ -1,0 +1,316 @@
+// Übersicht, Räume, Nachschlagen, Befunde, Änderungen, Fragen, Suche und die Ansichten für leere oder gestörte Zustände.
+const Q = new URL(import.meta.url).search;
+const { h, icon, mdi, chunked, colorOf, debounce, LOGIC } = await import(`./base.js${Q}`);
+const { picture, vignette, houseMap, building } = await import(`./house.js${Q}`);
+const { origin, prose, button, sure, question, finding, change, ref, nameOf, kindOf, chPath, objPath } = await import(`./common.js${Q}`);
+
+export const phase = (app) => { const p = app.status?.phase; return app.t(p && app.t.has(`phase.${p}`) ? `phase.${p}` : "phase.other"); };
+const head = (title, lead, ...more) => h("div", { class: "phead" }, h("h1", {}, title), lead && h("p", {}, lead), ...more);
+
+// ---- Zustände ohne Buch
+const stage = (...kids) => h("section", { class: "stage" }, ...kids);
+export const message = (app, ic, title, text, ...more) => h("section", { class: "message" }, icon(ic), h("h1", {}, title), h("p", {}, text), h("div", { class: "row" }, ...more));
+
+export const loading = (app) => stage(picture(app, "ghost"), h("p", { role: "status" }, app.t("loading")));
+
+export function fault(app) {
+  const { t } = app;
+  return message(app, "warn", t("conn.title"), t("conn.text"), app.link("/config/integrations/integration/hausbuch", { class: "btn main" }, t("conn.open")), app.link("/config/logs", { class: "btn" }, t("error.logs")));
+}
+
+const errorBox = (app) => app.status.last_error && h("details", { class: "errbox" }, h("summary", {}, app.t("error.detail")), h("pre", {}, String(app.status.last_error)));
+
+export function firstRun(app) {
+  const { t, status } = app;
+  if (status.running) return stage(...building(app, () => phase(app)), h("h1", {}, t("first.title")), h("p", {}, t("first.text")), button(t("run.cancel"), () => app.cancel(), "quiet", "stop"));
+  const stopped = status.last_error === "cancelled";
+  const bad = !stopped && status.last_error, full = bad === "save_failed";
+  return stage(picture(app, bad ? "ghost" : "", t("home.house_plain")), h("h1", {}, t(bad ? "error.title" : stopped ? "error.stopped1" : "empty.title")), h("p", {}, t(full ? "save.failed_t" : bad ? "error.text" : stopped ? "error.stopped1t" : "empty.text")),
+    h("div", { class: "row" }, button(t(bad ? "retry" : "run.start"), () => askRun(app), "main"), bad && app.link("/config/logs", { class: "btn" }, t("error.logs"))), bad && errorBox(app));
+}
+
+export const gone = (app) => message(app, "ask", app.t("404.title"), app.t("404.text"), app.link("/hausbuch", { class: "btn main" }, app.t("nav.home")), app.link("/hausbuch/changes", { class: "btn" }, app.t("nav.changes")));
+
+/** Was mit Namen geschieht, bevor Texte an die KI gehen, und wann sie von selbst benutzt wird. */
+const aiLevel = (app) => app.t(app.status.ai?.level === "owner" ? "ai.level_owner" : app.status.ai?.level === "public" ? "ai.level_public" : "ai.privacy");
+const aiMonthly = (app) => { const { ai, next_run: next } = app.status; return ai?.enabled && ai.monthly !== false ? app.t(next ? "ai.monthly_at" : "ai.monthly", { date: app.t.date(next) }) : ""; };
+
+/** Lauf starten. Ist eine KI eingerichtet, wird vorher gezeigt, was sie zu tun bekäme. */
+export async function askRun(app) {
+  const { t, status } = app;
+  if (!status.ai?.enabled || !status.ai.available) { app.run(); return; }
+  const est = await app.ws("ai_estimate").catch(() => null);
+  app.dialog(t("run.again"), (shut) => {
+    const ai = h("input", { type: "checkbox", checked: true });
+    const cost = est && (est.calls ? t("run.ai_t", { calls: est.calls, tokens: est.tokens_estimate ?? 0 }) : t("run.ai_none"));
+    return h("form", { class: "form", onsubmit: (e) => { e.preventDefault(); shut(); app.run(ai.checked); } }, h("p", {}, t("run.dialog")),
+      h("label", { class: "choice" }, ai, h("span", {}, t("run.ai"), cost && h("small", {}, cost), h("small", { class: "privacy" }, aiLevel(app)))),
+      aiMonthly(app) && h("p", { class: "none" }, icon("info"), h("span", {}, aiMonthly(app), " ", app.link("/config/integrations/integration/hausbuch", {}, t("ai.settings")))),
+      h("div", { class: "row" }, h("button", { class: "btn main", type: "submit" }, t("run.again")), button(t("cancel"), shut, "quiet")));
+  });
+}
+
+// ---- Übersicht
+function tile(app, c) {
+  const { t } = app;
+  return app.link(chPath(c.id), { class: `tile c-${colorOf(c.color)}`, "data-c": colorOf(c.color) }, vignette(c.color, "", c.nth),
+    h("div", {}, h("h3", {}, c.title), h("p", {}, c.summary?.text || t("home.no_summary")),
+      h("div", { class: "foot" }, h("span", {}, t("parts", { n: c.objects.length })), c.open_questions > 0 && h("span", { class: "oq" }, icon("ask"), t("open_q", { n: c.open_questions })))));
+}
+
+function howto(app) {
+  const { t } = app;
+  app.dialog(t("home.how"), () => h("div", { class: "howto" }, [1, 2, 3].map((n) => h("section", {}, h("h3", {}, t(`how.${n}`)), h("p", {}, t(`how.${n}t`)))),
+    h("dl", {}, ["rule", "owner", "ai", "ai_guess"].map((o) => [h("dt", {}, origin(app, o)), h("dd", {}, t(`origin.${o}_t`))]))));
+}
+
+function questionDeck(app) {
+  const { t } = app;
+  const box = h("div", { class: "deck" });
+  const show = (focus) => {
+    const qs = app.book.questions;
+    if (!qs.length) { box.replaceChildren(h("p", { class: "none" }, icon("check"), t("q.none"), app.book.closed_questions?.length > 0 && app.link("/hausbuch/questions", {}, t("q.closed_n", { n: app.book.closed_questions.length })))); return; }
+    app.ui.q = ((app.ui.q || 0) + qs.length) % qs.length;
+    const nav = (d, ic, label) => h("button", { class: "round", type: "button", "aria-label": t(label), "data-k": label, onclick: () => { app.ui.q += d; show(label); } }, icon(ic));
+    box.replaceChildren(question(app, qs[app.ui.q], show),
+      h("div", { class: "row pager" }, qs.length > 1 && [nav(-1, "back", "q.prev"), h("span", {}, t("q.count", { at: app.ui.q + 1, n: qs.length })), nav(1, "right", "q.next")], qs.length > 1 && app.link("/hausbuch/questions", {}, t("home.see_all"))));
+    if (typeof focus === "string") box.querySelector(`[data-k="${focus}"]`)?.focus();
+  };
+  show();
+  return box;
+}
+
+function coverage(app) {
+  const { t, book, status } = app;
+  const m = book.meta;
+  const bad = book.coverage.filter((c) => c.status !== "ok");
+  const row = (c) => h("li", { class: `cv-${c.status === "ok" ? "ok" : c.status === "missing" ? "missing" : "partial"}` }, icon(c.status === "ok" ? "check" : c.status === "missing" ? "close" : "info"), h("div", {}, h("b", {}, c.source), c.count > 0 && h("span", { class: "cnt" }, c.count.toLocaleString(t.lang)), h("small", {}, t(`cov.${c.status === "ok" ? "ok" : c.status === "missing" ? "missing" : "partial"}`), c.detail && `: ${c.detail}`)));
+  const good = book.coverage.filter((c) => c.status === "ok");
+  const ai = status.ai || {};
+  return h("section", { class: "cover", id: "coverage" }, h("h2", {}, t("cov.title")), h("p", {}, t("cov.when", { date: t.date(m.created), v: m.ha_version, s: Math.max(.1, Math.round((m.duration_ms || 0) / 100) / 10) }), status.next_run && ` ${t("cov.next", { date: t.date(status.next_run) })}`),
+    bad.length ? h("ul", { class: "cv" }, bad.map(row)) : h("p", { class: "none" }, icon("check"), t("cov.all_ok")),
+    good.length > 0 && h("details", {}, h("summary", {}, `${t("cov.full")} (${good.length})`), h("ul", { class: "cv" }, good.map(row))),
+    h("p", { class: "ai" }, icon("spark"), h("span", {}, t(!ai.enabled ? "ai.off" : ai.available ? "ai.on" : "ai.gone"), ai.enabled ? [" ", aiLevel(app), " ", aiMonthly(app)] : [" ", t("ai.before"), " ", t("ai.privacy"), " ", t("ai.monthly_if")], " ", app.link("/config/integrations/integration/hausbuch", {}, t("ai.settings")))));
+}
+
+function home(app) {
+  const { t, book, status } = app;
+  const m = book.meta, n = m.counts || {};
+  const tiles = h("div", { class: "tiles" });
+  const h2 = h("h2", { id: "topics", tabindex: "-1" });
+  const reset = button(t("home.show_all"), () => { app.ui.color = null; fill(); h2.focus({ preventScroll: true }); }, "quiet", "close");
+  const fill = () => {
+    const c = app.ui.color;
+    const list = book.chapters.filter((x) => !c || colorOf(x.color) === c);
+    if (c && !list.length) { app.ui.color = null; fill(); return; }
+    h2.textContent = c ? t("home.topics_of", { name: t(`col.${c}`) }) : t("home.topics");
+    reset.hidden = !c;
+    tiles.replaceChildren(...list.map((x) => tile(app, x)));
+    if (!list.length) tiles.append(h("p", { class: "none" }, t("home.no_chapters")));
+  };
+  fill();
+  const pick = (c) => { app.ui.color = c; fill(); h2.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" }); h2.focus({ preventScroll: true }); };
+  const fs = book.findings.filter((f) => !f.ignored).sort((a, b) => rankSev(a) - rankSev(b));
+  const partial = book.coverage.filter((c) => c.status !== "ok").length;
+  const full = status.save_failed || status.last_error === "save_failed";
+  const err = full ? null : status.last_error, quit = err === "cancelled" || err === "ai_cancelled", soft = quit || String(err).startsWith("ai:");
+  const notice = err ? h("div", { class: `notice${soft ? "" : " bad"}` }, icon(soft ? "info" : "warn"), h("div", {}, t(err === "cancelled" ? "error.stopped" : err === "ai_cancelled" ? "error.ai_stopped" : soft ? "error.ai" : "error.old", { date: t.date(m.created) }), !quit && errorBox(app)), button(t("retry"), () => askRun(app)))
+    : !m.complete && h("div", { class: "notice" }, icon("info"), h("div", {}, h("b", {}, t("cov.incomplete")), h("p", {}, t("cov.incomplete_t", { n: Math.max(1, partial) }))), button(t("cov.see"), () => { const el = page.querySelector("#coverage"); el.scrollIntoView(); }));
+  const page = h("div", { class: "home" }, full && h("div", { class: "notice bad", role: "alert" }, icon("warn"), h("div", {}, h("b", {}, t("save.failed")), h("p", {}, t("save.failed_t"))), app.link("/config/logs", { class: "btn" }, t("error.logs"))),
+    status.backups?.length > 0 && h("div", { class: "notice" }, icon("info"), h("div", {}, h("b", {}, t("save.backup")), h("p", {}, t("save.backup_t")), status.backups.map((x) => h("p", {}, h("code", {}, x))))),
+    notice,
+    book.orphans?.length > 0 && h("div", { class: "notice" }, icon("info"), h("div", {}, h("b", {}, t("own.orphans_n", { n: book.orphans.length })), h("p", {}, t("own.orphans_t"))), app.link("/hausbuch/texts", { class: "btn" }, t("own.see"))),
+    h("section", { class: "hero" }, h("div", { class: "intro" }, h("h1", {}, m.location ? t("home.title", { name: m.location }) : t("home.title0")),
+      book.overview?.text ? prose(app, book.overview, "lead") : h("p", { class: "prose lead" }, t("home.lead")),
+      h("p", { class: "facts" }, t(book.overview?.text ? "home.asof" : "home.counts", { logic: (n.automation || 0) + (n.script || 0), areas: n.area || 0, devices: n.device || 0, date: t.date(m.created) })),
+      h("div", { class: "row" }, button(t("home.how"), () => howto(app), "main"), app.link("/hausbuch/print", { class: "btn" }, icon("print"), t("p.title")))),
+    houseMap(app, book.chapters, pick)),
+    h("div", { class: "h2row" }, h2, reset), tiles,
+    h("div", { class: "cols" },
+      h("section", {}, h("h2", {}, t("nav.questions")), book.questions.length > 0 && h("p", { class: "sub" }, t("q.lead")), questionDeck(app)),
+      h("div", {},
+        h("section", {}, h("div", { class: "h2row" }, h("h2", {}, t("nav.changes")), book.changes.length > 4 && app.link("/hausbuch/changes", {}, t("home.see_all"))),
+          book.changes.length ? h("div", { class: "brief" }, book.changes.slice(0, 4).map((c) => change(app, c, true))) : noChanges(app)),
+        h("section", {}, h("div", { class: "h2row" }, h("h2", {}, t("nav.findings")), fs.length > 3 && app.link("/hausbuch/findings", {}, `${t("home.see_all")} (${fs.length})`)),
+          fs.length ? h("ul", { class: "brief" }, fs.slice(0, 3).map((f) => h("li", { class: `s-${f.severity}` }, icon(f.severity === "warning" ? "warn" : "info", "sev"), app.link("/hausbuch/findings", {}, f.title)))) : h("p", { class: "none" }, icon("check"), t("f.none"))))),
+    coverage(app));
+  return page;
+}
+const noChanges = (app) => { const first = app.book.meta.first_run ?? !app.book.meta.compared_to; return h("p", { class: "none" }, icon(first ? "info" : "check"), app.t(first ? "c.first" : "c.none")); };
+const rankSev = (f) => ({ warning: 0, hint: 1 })[f.severity] ?? 2;
+
+// ---- Räume
+function rooms(app, id) {
+  const { t, book } = app;
+  if (!book.areas.length) return h("div", {}, head(t("nav.rooms")), h("p", { class: "none" }, t("r.none")));
+  const floors = new Map();
+  book.areas.forEach((a) => { const f = a.floor || ""; floors.set(f, [...(floors.get(f) || []), a]); });
+  const room = (a) => {
+    const logic = a.objects.filter((o) => LOGIC.has(kindOf(app, o)));
+    const topics = book.chapters.filter((c) => c.areas.includes(a.id));
+    const d = h("details", { class: "room", open: a.id === id || app.ui.open.has(`r:${a.id}`), ontoggle: (e) => { app.ui.open[e.target.open ? "add" : "delete"](`r:${a.id}`); if (e.target.open && !body.childNodes.length) fill(); } },
+      h("summary", {}, h("span", { class: "ricon" }, mdi(a.icon) || icon("screen")), h("span", { class: "rname" }, h("b", {}, a.name), h("small", {}, `${t("r.logic", { n: logic.length })}, ${t("r.devices", { n: a.devices || 0 })}`)), icon("down", "chev")));
+    const body = h("div", { class: "rbody" });
+    const fill = () => body.append(topics.length ? h("p", { class: "chips" }, topics.map((c) => app.link(chPath(c.id), { class: `chip c-${colorOf(c.color)}` }, c.title))) : "",
+      logic.length ? h("ul", { class: "plain" }, logic.map((o) => h("li", {}, ref(app, o), book.objects[o].summary && h("p", {}, book.objects[o].summary)))) : h("p", { class: "none" }, t("r.nothing")),
+      h("div", { class: "row" }, app.link(`/hausbuch/lookup/${encodeURIComponent(a.id)}`, { class: "btn" }, t("r.entities")), app.link(a.link, { class: "btn quiet" }, icon("out"), t("src.open"))));
+    if (d.open) fill();
+    d.append(body);
+    if (a.id === id) queueMicrotask(() => d.scrollIntoView({ block: "center" }));
+    return d;
+  };
+  return h("div", {}, head(t("nav.rooms"), t("r.lead")), [...floors].map(([f, as]) => h("section", { class: "floor" }, h("h2", {}, f || (floors.size > 1 ? t("r.nofloor") : "")), h("div", { class: "roomgrid" }, as.map(room)))));
+}
+
+// ---- Nachschlagen
+function lookup(app, area) {
+  const { t, book } = app;
+  const st = (app.ui.lookup ??= { q: "", area: "", tab: "entities" });
+  if (area && st.from !== area) { st.area = area; st.from = area; st.tab = "entities"; }
+  const body = h("div", {});
+  const PAGE = 100;
+  let turn = 0;
+  const entities = () => {
+    const total = h("p", { class: "facts", role: "status" }), list = h("div", { class: "table" }), more = h("button", { class: "btn more", type: "button", hidden: true, onclick: () => load() });
+    let busy = false, mine = 0;
+    const row = (e) => {
+      const name = e.name || e.id, page = !!book.objects[e.id], domain = e.id.split(".")[0];
+      return h("div", { class: "tr" }, h("span", {}, page ? app.link(objPath(e.id), {}, name) : h("span", { class: "plainname" }, name), h("code", {}, e.id)),
+        h("span", {}, book.areas.find((a) => a.id === e.area)?.name || ""), h("span", {}, e.device || e.platform || "", e.device && e.platform && h("small", {}, e.platform)),
+        h("span", {}, e.used_by ? t("l.used", { n: e.used_by }) : h("small", {}, t(LOGIC.has(domain) ? `k.${domain}` : "l.unused"))),
+        h("button", { class: "round", type: "button", title: t("l.window"), "aria-label": `${t("l.window")}: ${name}`, onclick: () => app.info(e.id) }, icon("out")));
+    };
+    const label = () => {
+      const c = st.cache;
+      total.textContent = c.total ? t("l.total", { n: c.total }) : t("l.none");
+      list.hidden = !c.total; more.hidden = c.items.length >= c.total;
+      more.textContent = t("more_n", { n: c.total - c.items.length });
+    };
+    const headRow = () => h("div", { class: "tr th" }, ["l.name", "l.area", "l.from", "l.use"].map((k) => h("span", {}, t(k))));
+    const load = async (fresh) => {
+      if (busy && !fresh) return;
+      const key = `${st.q}\n${st.area}\n${app.status.revision}`;
+      if (fresh) mine = ++turn;
+      const my = mine;
+      // Beim Zurückkommen und Nachladen sofort zeigen, was schon da war
+      if (fresh && st.cache?.key === key) { list.replaceChildren(headRow(), ...st.cache.items.map(row)); label(); return; }
+      const at = fresh ? 0 : st.cache.items.length;
+      busy = true;
+      try {
+        const r = await app.ws("entities", { ...(st.q && { query: st.q }), ...(st.area && { area: st.area }), offset: at, limit: PAGE });
+        if (my !== mine) return;
+        if (fresh) { st.cache = { key, items: [], total: 0 }; list.replaceChildren(headRow()); }
+        st.cache.items.push(...r.items); st.cache.total = r.items.length ? r.total : st.cache.items.length;
+        list.append(...r.items.map(row));
+        label();
+      } catch { if (my === mine) { total.textContent = t("err.load"); more.hidden = false; more.textContent = t("retry"); more.onclick = () => { more.onclick = null; load(fresh); }; } } finally { if (my === mine) busy = false; }
+    };
+    const start = debounce(() => load(true), 200);
+    const q = h("input", { type: "search", value: st.q, "data-k": "lq", oninput: (e) => { st.q = e.target.value.trim(); start(); } });
+    const sel = h("select", { "data-k": "la", onchange: (e) => { st.area = e.target.value; load(true); } }, h("option", { value: "" }, t("l.all_areas")), book.areas.map((a) => h("option", { value: a.id, selected: a.id === st.area }, a.name)));
+    app.observe(more, () => { if (st.cache?.items.length && !more.hidden) load(); });
+    load(true);
+    return [h("div", { class: "filters" }, h("label", {}, t("l.filter"), q), h("label", {}, t("l.area"), sel)), total, list, more];
+  };
+  const integrations = () => [chunked(app, [...book.integrations].sort((a, b) => a.name.localeCompare(b.name, t.lang)), (i) => h("li", {}, app.link(i.link, {}, i.name), h("small", {}, t("l.int_t", { d: i.devices || 0, e: i.entities || 0 }))), { size: 60, tag: "ul", cls: "ints" })];
+  const tabs = ["entities", "integrations"].map((k) => h("button", { type: "button", role: "tab", "aria-selected": String(st.tab === k), onclick: () => { st.tab = k; tabs.forEach((b, i) => b.setAttribute("aria-selected", String(["entities", "integrations"][i] === k))); body.replaceChildren(...show()); } }, t(`l.${k}`)));
+  const show = () => (st.tab === "entities" ? entities() : integrations());
+  body.append(...show());
+  return h("div", {}, head(t("nav.lookup"), t("l.lead")), h("div", { class: "tabs", role: "tablist" }, tabs), body);
+}
+
+// ---- Befunde, Änderungen, Fragen
+function findings(app) {
+  const { t, book } = app;
+  const open = book.findings.filter((f) => !f.ignored), hidden = book.findings.filter((f) => f.ignored);
+  return h("div", {}, head(t("nav.findings"), t("f.lead")), !open.length && h("p", { class: "none" }, icon("check"), t("f.none")),
+    ["warning", "hint", "info"].map((s) => { const l = open.filter((f) => rankSev(f) === rankSev({ severity: s })); return l.length ? h("section", {}, h("h2", {}, t(`f.${s}`), " ", h("span", { class: "cnt" }, l.length)), chunked(app, l, (f) => finding(app, f), { size: 25, cls: "stack" })) : null; }),
+    hidden.length > 0 && h("details", { class: "quietbox", open: app.ui.open.has("ign"), ontoggle: (e) => app.ui.open[e.target.open ? "add" : "delete"]("ign") }, h("summary", {}, t("f.ignored", { n: hidden.length })), chunked(app, hidden, (f) => finding(app, f), { size: 25, cls: "stack" })));
+}
+function changes(app) {
+  const { t, book } = app;
+  const since = book.meta.compared_to;
+  // Der neueste Eintrag im Verlauf ist die Liste, die schon oben steht.
+  const log = (book.change_log || []).filter((e, i) => e.changes?.length && !(i === 0 && book.changes.length));
+  const past = log.length > 0 && h("section", {}, h("h2", {}, t("c.log")), log.map((e, i) => { const box = h("details", { class: "quietbox", ontoggle: () => { if (!box.querySelector(".chunk")) box.append(chunked(app, e.changes, (c) => change(app, c), { size: 40, cls: "stack" })); } }, h("summary", {}, `${t.date(e.date)} (${e.changes.length})`)); return box; }));
+  return h("div", {}, head(t("nav.changes"), since && t("c.since", { date: t.date(since) })), book.changes.length ? chunked(app, book.changes, (c) => change(app, c), { size: 40, cls: "stack" }) : noChanges(app), past);
+}
+function questions(app) {
+  const { t, book } = app;
+  const n = h("p", { class: "facts" });
+  const count = () => { n.textContent = book.questions.length ? t("open_q", { n: book.questions.length }) : t("q.none"); };
+  count();
+  const closed = book.closed_questions || [];
+  const reopen = async (q, b) => { b.disabled = true; if (await app.save("question/reopen", { question_id: q.id })) { app.toast(t("q.reopened")); await app.reload(); } else b.disabled = false; };
+  const shut = closed.length > 0 && h("details", { class: "quietbox", open: app.ui.open.has("closed"), ontoggle: (e) => app.ui.open[e.target.open ? "add" : "delete"]("closed") }, h("summary", {}, t("q.closed_n", { n: closed.length })),
+    chunked(app, closed, (q) => h("li", {}, h("div", {}, h("p", {}, q.text), h("small", {}, t(q.answer === "unimportant" ? "q.unimportant" : "q.unknown"))), button(t("q.reopen"), (e) => reopen(q, e.currentTarget), "", "refresh")), { size: 25, tag: "ul", cls: "closed" }));
+  return h("div", {}, head(t("nav.questions"), t("q.lead"), n), chunked(app, [...book.questions], (q) => { const el = h("div", {}); el.append(question(app, q, () => { count(); el.remove(); })); return el; }, { size: 15, cls: "stack" }), shut);
+}
+
+// ---- Suche
+export function search(app, q) {
+  const { t, book } = app;
+  if (!q) return h("div", {}, head(t("search")), h("p", { class: "none" }, t("se.start")));
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const hit = (...xs) => { const s = xs.filter(Boolean).join(" ").toLowerCase(); return words.every((w) => s.includes(w)); };
+  const topics = [...book.chapters.filter((c) => hit(c.title, c.summary?.text)).map((c) => ({ kind: "chapter", name: c.title, path: chPath(c.id), text: c.summary?.text })),
+    ...book.areas.filter((a) => hit(a.name, a.floor)).map((a) => ({ kind: "area", name: a.name, path: `/hausbuch/rooms/${encodeURIComponent(a.id)}`, text: a.floor }))];
+  const objs = Object.values(book.objects).filter((o) => hit(o.name, o.id, o.summary, o.source?.file)).map((o) => ({ kind: o.kind, name: o.name, path: objPath(o.id), text: o.summary || o.id, best: hit(o.name) }))
+    .sort((a, b) => b.best - a.best || a.name.localeCompare(b.name, t.lang));
+  const row = (r) => h("li", {}, app.link(r.path, {}, r.name), h("span", { class: "tag" }, t(`k.${r.kind}`)), r.text && h("p", {}, r.text));
+  const sec = (key, list) => list.length ? h("section", {}, h("h2", {}, t(key), " ", h("span", { class: "cnt" }, list.length)), chunked(app, list, row, { size: 25, tag: "ul", cls: "results" })) : null;
+  const ents = h("div", {}), none = h("p", { class: "none", hidden: true, role: "status" }, t("se.none"));
+  let on = true;
+  app.onclean(() => { on = false; });
+  app.ws("entities", { query: q, limit: 30 }).then((r) => {
+    if (!on) return;
+    const extra = r.items.filter((e) => !book.objects[e.id]);
+    if (extra.length) ents.append(h("section", {}, h("h2", {}, t("se.entities")), h("ul", { class: "results" }, extra.map((e) => h("li", {}, h("button", { type: "button", class: "aslink", onclick: () => app.info(e.id) }, e.name || e.id), h("p", {}, e.id))))));
+    none.hidden = !!(topics.length || objs.length || extra.length);
+  }).catch(() => { none.hidden = !!(topics.length || objs.length); });
+  return h("div", {}, head(t("se.title", { q })), sec("se.topics", topics), sec("se.objects", objs), ents, none);
+}
+
+// ---- Eigene Texte
+function assignDialog(app, orphan, id) {
+  const { t, book } = app;
+  app.dialog(t("own.assign"), (shut) => {
+    const all = Object.values(book.objects).filter((o) => ["automation", "script", "scene", "helper"].includes(o.kind));
+    const words = (x) => String(x).toLowerCase().split(/[\s_.:,-]+/).filter((w) => w.length > 2);
+    const hint = new Set(words(orphan.name_hint));
+    const near = (o) => words(o.name).filter((w) => hint.has(w)).length;
+    let picked = null;
+    const list = h("div", { class: "pick" }), go = h("button", { class: "btn main", type: "submit", disabled: true }, t("own.assign"));
+    const fill = () => {
+      const q = words(find.value);
+      const hits = all.filter((o) => q.every((w) => `${o.name} ${o.id}`.toLowerCase().includes(w))).sort((a, b) => near(b) - near(a) || a.name.localeCompare(b.name, t.lang)).slice(0, 40);
+      list.replaceChildren(...(hits.length ? hits.map((o) => h("label", {}, h("input", { type: "radio", name: "o", checked: picked === o.id, onchange: () => { picked = o.id; go.disabled = false; } }), h("span", {}, o.name, h("small", {}, t(`k.${o.kind}`))))) : [h("p", { class: "none" }, t("l.none"))]));
+    };
+    const find = h("input", { type: "search", oninput: fill });
+    fill();
+    return h("form", { class: "form", onsubmit: async (e) => { e.preventDefault(); go.disabled = true; if (await app.save("orphan/assign", { orphan_id: id, object_id: picked })) { shut(); app.toast(t("saved")); await app.reload(); } else go.disabled = false; } },
+      h("blockquote", { class: "quote" }, orphan.texts.join("\n\n")), h("label", {}, t("own.find"), find), list, h("div", { class: "row" }, go, button(t("cancel"), shut, "quiet")));
+  });
+}
+
+function wipeDialog(app) {
+  const { t } = app;
+  app.dialog(t("own.wipe"), (shut) => {
+    const ok = h("input", { type: "checkbox", onchange: () => { go.disabled = !ok.checked; } });
+    const go = h("button", { class: "btn danger", type: "submit", disabled: true }, t("own.wipe_do"));
+    return h("form", { class: "form", onsubmit: async (e) => { e.preventDefault(); go.disabled = true; if (!await app.save("userdata/delete", { confirm: true })) { go.disabled = false; return; } app.drafts.clear(); shut(); app.toast(t("own.wiped")); await app.reload(); } },
+      h("p", {}, t("own.wipe_t")), h("p", {}, app.link("/hausbuch/print", { onclick: shut }, t("own.backup"))), h("label", { class: "choice" }, ok, h("span", {}, t("own.wipe_ok"))),
+      h("div", { class: "row" }, go, button(t("cancel"), shut, "quiet")));
+  });
+}
+
+function texts(app) {
+  const { t, book } = app;
+  const orphans = book.orphans || [];
+  return h("div", {}, head(t("own.title"), t("own.lead")),
+    h("section", {}, h("h2", {}, t("own.orphans")), orphans.length ? [h("p", { class: "sub" }, t("own.orphans_t")), h("div", { class: "stack" }, orphans.map((o) => { const id = o.id ?? o.uid; return h("article", { class: "question" }, h("p", { class: "ask" }, o.name_hint || nameOf(app, id)), (o.texts || []).map((x) => h("p", { class: "prose" }, x)),
+      h("div", { class: "row" }, button(t("own.assign"), () => assignDialog(app, { ...o, texts: o.texts || [] }, id), "main", "move"), sure(t("del"), t("own.sure"), async (b) => { b.disabled = true; if (await app.save("orphan/delete", { orphan_id: id })) { app.toast(t("text.deleted")); await app.reload(); } else b.disabled = false; }, "quiet bad"))); }))] : h("p", { class: "none" }, icon("check"), t("own.no_orphans"))),
+    h("section", {}, h("h2", {}, t("own.wipe")), h("p", { class: "sub" }, t("own.wipe_lead")), button(t("own.wipe_open"), () => wipeDialog(app), "bad")));
+}
+
+export const pages = { home, rooms, lookup, findings, changes, questions, texts };

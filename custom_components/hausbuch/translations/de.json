@@ -1,0 +1,51 @@
+{
+  "title": "Hausbuch",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Hausbuch einrichten",
+        "description": "Hausbuch liest deine Installation und schreibt daraus ein Handbuch. An Home Assistant wird nichts verändert. Der erste Lauf startet gleich im Hintergrund. Danach findest du das Hausbuch in der Seitenleiste."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Hausbuch ist bereits eingerichtet."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Einstellungen",
+        "data": {
+          "day": "Tag des Monats",
+          "time": "Uhrzeit",
+          "ai_enabled": "KI verwenden",
+          "ai_entity": "KI-Entität",
+          "ai_level": "Was die KI sehen darf",
+          "language": "Sprache"
+        },
+        "data_description": {
+          "day": "An diesem Tag wird das Hausbuch neu erstellt.",
+          "ai_enabled": "Die KI ergänzt Texte und Vermutungen. Ist sie eingeschaltet, benutzt auch der monatliche Lauf sie automatisch; je nach Anbieter kostet das Geld. Ohne sie ist das Hausbuch vollständig nutzbar.",
+          "ai_entity": "Leer lassen, um die in Home Assistant bevorzugte KI zu nehmen.",
+          "ai_level": "Geheimnisse werden immer entfernt. Gerätenamen und eigene Texte bleiben in beiden Stufen lesbar. Namen von Menschen erkennt Hausbuch nur, wenn sie in Home Assistant als Person oder Benutzer angelegt sind.",
+          "language": "Gilt für das Buch, die Oberfläche und den Eintrag in der Seitenleiste. Nach einer Änderung wird das Buch neu geschrieben."
+        }
+      }
+    }
+  },
+  "selector": {
+    "ai_level": {
+      "options": {
+        "public": "Personen, Räume und Netzwerkadressen ersetzt, Gerätenamen nicht",
+        "owner": "Alles im Klartext außer Geheimnissen"
+      }
+    },
+    "language": {
+      "options": {
+        "auto": "Wie Home Assistant",
+        "de": "Deutsch",
+        "en": "English"
+      }
+    }
+  }
+}

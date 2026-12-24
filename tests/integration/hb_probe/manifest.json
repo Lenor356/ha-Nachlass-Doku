@@ -1,0 +1,10 @@
+{
+  "domain": "hb_probe",
+  "name": "Hausbuch probe",
+  "codeowners": [],
+  "dependencies": ["ai_task"],
+  "documentation": "https://example.invalid",
+  "iot_class": "calculated",
+  "requirements": [],
+  "version": "0.0.1"
+}

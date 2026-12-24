@@ -1,0 +1,78 @@
+// Druckfassung und Dateiausgabe. Gedruckt wird aus einem eigenen Rahmen, weil HA selbst nur den sichtbaren Ausschnitt druckt.
+const Q = new URL(import.meta.url).search;
+const { h, colorOf, LOGIC } = await import(`./base.js${Q}`);
+const { picture, vignette } = await import(`./house.js${Q}`);
+const { draw } = await import(`./flow.js${Q}`);
+const { origin, prose, button, reason, source, loadMany } = await import(`./common.js${Q}`);
+const { steps, named } = await import(`./detail.js${Q}`);
+const { PRINT, FLOW } = await import(`./style.js${Q}`);
+
+function sheet(app, full, loaded) {
+  const { t, book } = app;
+  const part = (key, ...kids) => { const k = kids.flat().filter(Boolean); return k.length ? h("section", {}, h("h3", {}, t(`s.${key}`)), k) : null; };
+  return h("div", { class: "paper" },
+    h("section", { class: "title" }, picture({ dark: false }), h("h1", {}, book.meta.location ? t("home.title", { name: book.meta.location }) : t("home.title0")), book.overview?.text ? prose(app, book.overview) : h("p", {}, t("home.lead")), h("p", { class: "small" }, t("cov.when", { date: t.date(book.meta.created), v: book.meta.ha_version, s: Math.max(.1, Math.round((book.meta.duration_ms || 0) / 100) / 10) }))),
+    h("section", { class: "toc" }, h("h2", {}, t("p.contents")), h("ol", {}, book.chapters.map((c) => h("li", {}, c.title))),
+      h("dl", {}, ["rule", "owner", "ai", "ai_guess"].map((o) => [h("dt", {}, origin(app, o)), h("dd", {}, t(`origin.${o}_t`))]))),
+    book.chapters.map((c) => {
+      const objs = c.objects.map((id) => book.objects[id]).filter(Boolean);
+      const pic = draw(app, named(app, c.flow), 680);
+      return h("article", { class: `c-${colorOf(c.color)}` }, h("div", { class: "ahead" }, vignette(c.color, "", c.nth), h("h2", {}, c.title)),
+        part("what", prose(app, c.summary)), part("use", c.operation.length > 0 && h("ul", {}, c.operation.map((o) => h("li", {}, o.text)))), part("flow", pic),
+        part("why", objs.flatMap((o) => (loaded.get(o.id)?.reasons || []).map((r) => h("div", {}, h("b", {}, o.name), reason(app, r))))),
+        part("notes", objs.flatMap((o) => (loaded.get(o.id)?.notes || []).map((n) => h("div", {}, h("b", {}, o.name), h("p", { class: "prose" }, n.text, " ", origin(app, "owner")))))),
+        part("limits", c.limits?.length > 0 && h("ul", {}, c.limits.map((l) => h("li", {}, l.replace(/^(Hier endet die Sicht|The view ends here):\s*/, ""))))),
+        full && objs.map((o) => { const s = source(app, o), f = loaded.get(o.id); return h("section", { class: "part" }, h("h3", {}, o.name), h("p", { class: "small" }, `${t(`k.${o.kind}`)}. ${s.label}`, s.spot.map((x) => [" ", h("code", {}, x)]), " ", h("code", {}, o.id)), o.summary && h("p", {}, o.summary), LOGIC.has(o.kind) && f?.steps?.length > 0 && steps(app, f.steps, true)); }));
+    }));
+}
+
+export function printView(app) {
+  const { t, book } = app;
+  const opt = (app.ui.print ??= { size: "short", level: "owner" });
+  let off = false;
+  app.onclean(() => { off = true; });
+  const radio = (name, value) => h("label", { class: "choice" }, h("input", { type: "radio", name, value, checked: opt[name] === value, onchange: () => { opt[name] = value; } }), h("span", {}, t(`p.${value}`), h("small", {}, t(`p.${value}_t`))));
+  const note = h("p", { class: "facts", role: "status" });
+
+  const go = button(t("p.go"), async () => {
+    go.disabled = true;
+    const ids = [...new Set(book.chapters.flatMap((c) => c.objects))].filter((id) => book.objects[id]);
+    const loaded = new Map();
+    let at = 0, bad = 0;
+    await loadMany(app, ids, (id, f) => { at++; f ? loaded.set(id, f) : bad++; note.textContent = t("p.prep", { at, n: ids.length }); }, () => off);
+    if (off) return;
+    note.textContent = bad ? t("p.unfinished", { n: bad }) : "";
+    go.disabled = false;
+    const frame = h("iframe", { "aria-hidden": "true", tabindex: "-1", title: t("p.preview") });
+    frame.style.cssText = "position:fixed;left:-9999px;top:0;width:794px;height:1123px;border:0";
+    document.body.append(frame);
+    const doc = frame.contentDocument;
+    doc.title = `${t("app")} ${book.meta.location || ""} ${String(book.meta.created).slice(0, 10)}`.trim();
+    doc.documentElement.lang = t.lang;
+    doc.head.append(h("style", {}, PRINT + FLOW));
+    doc.body.append(sheet(app, opt.size === "full", loaded));
+    await Promise.all([...doc.images].map((i) => i.decode().catch(() => {})));
+    if (!frame.contentWindow?.print) { app.toast(t("p.fail"), true); frame.remove(); return; }
+    const title = document.title;
+    document.title = doc.title;
+    const end = () => { document.title = title; setTimeout(() => frame.remove(), 500); };
+    frame.contentWindow.addEventListener("afterprint", end, { once: true });
+    try { frame.contentWindow.focus(); frame.contentWindow.print(); } catch { app.toast(t("p.fail"), true); end(); }
+  }, "main", "print");
+
+  const file = (format, label) => button(t(label), async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    const r = await app.try(() => app.ws("export", { format, level: opt.level }));
+    b.disabled = false;
+    if (!r) return;
+    const url = URL.createObjectURL(new Blob([r.content], { type: format === "html" ? "text/html" : "text/markdown" }));
+    const a = h("a", { href: url, download: String(r.filename).replace(/[/\\]/g, "_") });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }, "", "save");
+
+  return h("div", { class: "printpage" }, h("div", { class: "phead" }, h("h1", {}, t("p.title")), h("p", {}, t("p.lead"))),
+    h("div", { class: "two" }, h("fieldset", {}, h("legend", {}, t("p.paper")), radio("size", "short"), radio("size", "full"), h("div", { class: "row" }, go), note),
+      h("fieldset", {}, h("legend", {}, t("p.file")), radio("level", "owner"), radio("level", "public"), h("div", { class: "row" }, file("html", "p.html"), file("markdown", "p.md")))));
+}

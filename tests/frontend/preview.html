@@ -1,0 +1,11 @@
+<!doctype html>
+<!-- Vorschau ohne Home Assistant. Aufruf: python3 -m http.server im Projektordner, dann
+     /tests/frontend/preview.html?case=small|big|empty|running|error|conn|first|rerun|failed|incomplete|stopped&dark=1&lang=en&path=/chapter/… -->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Vorschau</title>
+<style>
+html{--primary-text-color:#141414;--secondary-text-color:#5e5e5e;--primary-background-color:#fafafa;--card-background-color:#fff;--divider-color:rgba(0,0,0,.12);--primary-color:#009ac7}
+html.dark{--primary-text-color:#e1e1e1;--secondary-text-color:#9b9b9b;--primary-background-color:#111;--card-background-color:#1c1c1c;--divider-color:rgba(225,225,225,.14)}
+html.glass{--ha-card-background:rgba(255,255,255,.55);--lovelace-background:linear-gradient(135deg,#b8d3e6,#e4d8ea)}
+body{margin:0}#shell{display:flex}#side{width:0;flex:none;background:#8883}hausbuch-panel{flex:1;min-width:0}
+</style></head><body><div id="shell"><div id="side"></div></div>
+<script type="module" src="./preview.js"></script></body></html>

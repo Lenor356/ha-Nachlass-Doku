@@ -1,0 +1,699 @@
+"""Übersetzt einfache Jinja-Ausdrücke in Satzteile.
+
+Die Vorlage wird mit Jinjas eigenem Parser zerlegt und nie ausgeführt. Was nicht eindeutig
+übersetzbar ist, löst intern ``Unsupported`` aus; der Aufrufer zeigt dann den Code.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from functools import lru_cache
+import re
+from typing import TYPE_CHECKING, Any, NoReturn
+
+from jinja2 import Environment, TemplateError, nodes
+
+if TYPE_CHECKING:
+    from .engine import Phrases
+
+MAX_TEMPLATE = 4000
+MAX_DEPTH = 25
+
+# Filter, die an der Bedeutung eines Vergleichs nichts ändern
+_PASS_FILTERS = frozenset({"float", "int", "round", "default", "d", "string", "trim"})
+_CASE_FILTERS = frozenset({"lower"})
+_PASS_CALLS = frozenset({"float", "int"})
+_INVERT = {
+    "eq": "ne",
+    "ne": "eq",
+    "gt": "lteq",
+    "lteq": "gt",
+    "lt": "gteq",
+    "gteq": "lt",
+    "in": "notin",
+    "notin": "in",
+}
+_SWAP = {"eq": "eq", "ne": "ne", "gt": "lt", "lt": "gt", "gteq": "lteq", "lteq": "gteq"}
+_BOOLEAN_DOMAINS = frozenset(
+    {
+        "automation",
+        "binary_sensor",
+        "fan",
+        "input_boolean",
+        "light",
+        "schedule",
+        "script",
+        "siren",
+        "switch",
+    }
+)
+_TEMPLATE_MARK = re.compile(r"\{\{|\{%|\{#")
+
+
+class Unsupported(Exception):
+    """Die Vorlage lässt sich nicht sicher übersetzen."""
+
+
+@dataclass(frozen=True, slots=True)
+class Value:
+    """Ein Wert innerhalb einer Vorlage."""
+
+    kind: str  # const, state, attr, trigger, clock, name, sum, age, trigger_id
+    nominative: str = ""
+    dative: str = ""
+    short: str = ""
+    entity: str = ""
+    constant: Any = None
+    numeric: bool = False
+
+
+def is_template(value: Any) -> bool:
+    """Ob ein Wert Jinja enthält."""
+    return isinstance(value, str) and _TEMPLATE_MARK.search(value) is not None
+
+
+@lru_cache(maxsize=512)
+def _parse(text: str) -> nodes.Template | None:
+    if len(text) > MAX_TEMPLATE:
+        return None
+    try:
+        # Nur zerlegen, niemals ausführen
+        return Environment(autoescape=False).parse(text)
+    except TemplateError, RecursionError, ValueError, AssertionError:
+        return None
+
+
+def _fail() -> NoReturn:
+    raise Unsupported
+
+
+class TemplateReader:
+    """Liest Vorlagen im Namen eines ``Phrases``-Objekts."""
+
+    def __init__(self, phrases: Phrases) -> None:
+        """Merkt sich, wer Namen und Sätze liefert."""
+        self._p = phrases
+
+    # -- Öffentlich ---------------------------------------------------------------------------
+
+    def condition(self, template: str) -> str | None:
+        """Satzteil für eine Bedingung oder ``None``."""
+        try:
+            expr, variables = self._single(template)
+            return self._cond(expr, False, variables, 0)
+        except Exception:  # noqa: BLE001 - unlesbare Vorlagen bleiben Code
+            return None
+
+    def value(self, template: str) -> str | None:
+        """Beschreibung eines einzelnen berechneten Werts oder ``None``."""
+        try:
+            expr, variables = self._single(template)
+            return self._describe(expr, variables, 0)
+        except Exception:  # noqa: BLE001 - unlesbare Vorlagen bleiben Code
+            return None
+
+    def text(self, template: str) -> tuple[str, bool]:
+        """Freitext mit Platzhaltern für Ausdrücke; zweiter Wert: alles übersetzt?"""
+        gap = self._p.t("template_gap")
+        tree = _parse(template)
+        if tree is None:
+            return gap, False
+        out: list[str] = []
+        complete = True
+        variables: dict[str, nodes.Node] = {}
+        for node in tree.body:
+            if isinstance(node, nodes.Assign) and isinstance(node.target, nodes.Name):
+                variables[node.target.name] = node.node
+                continue
+            if not isinstance(node, nodes.Output):
+                out.append(gap)
+                complete = False
+                continue
+            for part in node.nodes:
+                if isinstance(part, nodes.TemplateData):
+                    out.append(part.data)
+                    continue
+                try:
+                    out.append(self._p.t("template_in_text", x=self._describe(part, variables, 0)))
+                except Exception:  # noqa: BLE001 - unlesbare Vorlagen bleiben Code
+                    out.append(gap)
+                    complete = False
+        return "".join(out), complete
+
+    # -- Aufbau -------------------------------------------------------------------------------
+
+    def _single(self, template: str) -> tuple[nodes.Node, dict[str, nodes.Node]]:
+        """Der eine Ausdruck einer Vorlage, davor sind nur Zuweisungen erlaubt."""
+        tree = _parse(template)
+        if tree is None:
+            _fail()
+        variables: dict[str, nodes.Node] = {}
+        found: list[nodes.Node] = []
+        for node in tree.body:
+            if isinstance(node, nodes.Assign) and isinstance(node.target, nodes.Name):
+                if node.target.name in variables or found:
+                    _fail()
+                variables[node.target.name] = node.node
+            elif isinstance(node, nodes.Output):
+                for part in node.nodes:
+                    if isinstance(part, nodes.TemplateData):
+                        if part.data.strip():
+                            _fail()
+                        continue
+                    found.append(part)
+            elif isinstance(node, nodes.If) and len(tree.body) == 1:
+                found.append(self._if_as_expression(node))
+            else:
+                _fail()
+        if len(found) != 1:
+            _fail()
+        return found[0], variables
+
+    @staticmethod
+    def _if_as_expression(node: nodes.If) -> nodes.Node:
+        """``{% if x %}true{% else %}false{% endif %}`` als Ausdruck."""
+
+        def constant(body: list[nodes.Node]) -> str:
+            if len(body) != 1 or not isinstance(body[0], nodes.Output):
+                _fail()
+            parts = body[0].nodes
+            if len(parts) != 1:
+                _fail()
+            if isinstance(parts[0], nodes.TemplateData):
+                return parts[0].data.strip().lower()
+            if isinstance(parts[0], nodes.Const):
+                return str(parts[0].value).strip().lower()
+            _fail()
+
+        if node.elif_:
+            _fail()
+        yes, no = constant(node.body), constant(node.else_)
+        if (yes, no) == ("true", "false"):
+            return node.test
+        if (yes, no) == ("false", "true"):
+            return nodes.Not(node.test)
+        _fail()
+
+    # -- Bedingungen --------------------------------------------------------------------------
+
+    def _cond(
+        self,
+        node: nodes.Node,
+        negate: bool,
+        variables: dict[str, nodes.Node],
+        depth: int,
+    ) -> str:
+        if depth > MAX_DEPTH:
+            _fail()
+        p = self._p
+        if isinstance(node, nodes.Not):
+            return self._cond(node.node, not negate, variables, depth + 1)
+        if isinstance(node, (nodes.And, nodes.Or)):
+            both = isinstance(node, nodes.And) != negate
+            parts = []
+            for part in self._flatten(node, type(node)):
+                clause = self._cond(part, negate, variables, depth + 1)
+                inner = part
+                while isinstance(inner, nodes.Not):
+                    inner = inner.node
+                parts.append(f"({clause})" if isinstance(inner, (nodes.And, nodes.Or)) else clause)
+            word = p.t("and") if both else p.t("or")
+            return f" {word} ".join(parts)
+        if isinstance(node, nodes.Compare):
+            return self._compare(node, negate, variables, depth)
+        if isinstance(node, nodes.Const) and isinstance(node.value, bool):
+            return p.t("always" if node.value != negate else "never")
+        if isinstance(node, nodes.Name) and node.name in variables:
+            rest = {k: v for k, v in variables.items() if k != node.name}
+            return self._cond(variables[node.name], negate, rest, depth + 1)
+        if isinstance(node, nodes.Filter) and node.name == "bool" and node.node is not None:
+            value = self._value(node.node, variables, depth + 1)
+            if value.kind == "state" and value.entity.split(".")[0] in _BOOLEAN_DOMAINS:
+                return p.state_clause(value.entity, ["on"], negate)
+            _fail()
+        if isinstance(node, nodes.Call) and isinstance(node.node, nodes.Name):
+            return self._call(node.node.name, node, negate, variables, depth)
+        _fail()
+
+    def _flatten(self, node: nodes.Node, kind: type) -> list[nodes.Node]:
+        if isinstance(node, kind):
+            return [*self._flatten(node.left, kind), *self._flatten(node.right, kind)]
+        return [node]
+
+    def _call(
+        self,
+        name: str,
+        node: nodes.Call,
+        negate: bool,
+        variables: dict[str, nodes.Node],
+        depth: int,
+    ) -> str:
+        p = self._p
+        if node.kwargs or node.dyn_args or node.dyn_kwargs:
+            _fail()
+        args = [self._constant(arg, variables) for arg in node.args]
+        if name == "is_state" and len(args) == 2:
+            entity, wanted = args
+            states = wanted if isinstance(wanted, list) else [wanted]
+            if self._is_entity(entity) and states and all(isinstance(x, str) for x in states):
+                return p.state_clause(entity, states, negate)
+        if name == "is_state_attr" and len(args) == 3 and self._is_entity(args[0]):
+            entity, attribute, wanted = args
+            if isinstance(attribute, str) and not isinstance(wanted, (list, dict)):
+                subject = p.t("attribute_of", a=p.tech(attribute), s=p.entity(entity))
+                return p.t(
+                    "attr_is_not" if negate else "attr_is",
+                    s=subject,
+                    x=p.plain_value(wanted),
+                )
+        if name == "has_value" and len(args) == 1 and self._is_entity(args[0]):
+            return p.t("has_no_value" if negate else "has_value", s=p.entity(args[0]))
+        _fail()
+
+    @staticmethod
+    def _is_entity(value: Any) -> bool:
+        return isinstance(value, str) and re.fullmatch(r"[a-z_0-9]+\.[a-z0-9_]+", value) is not None
+
+    def _compare(
+        self,
+        node: nodes.Compare,
+        negate: bool,
+        variables: dict[str, nodes.Node],
+        depth: int,
+    ) -> str:
+        p = self._p
+        if len(node.ops) == 2 and not negate:
+            # 5 < x < 10
+            first, second = node.ops
+            low = nodes.Compare(node.expr, [first])
+            high = nodes.Compare(first.expr, [second])
+            return (
+                f"{self._compare(low, False, variables, depth)} {p.t('and')} "
+                f"{self._compare(high, False, variables, depth)}"
+            )
+        if len(node.ops) != 1:
+            _fail()
+        op = node.ops[0].op
+        left = self._value(node.expr, variables, depth + 1)
+        right = self._value(node.ops[0].expr, variables, depth + 1)
+        if left.kind == "const" and right.kind != "const":
+            if op not in _SWAP:
+                _fail()
+            left, right, op = right, left, _SWAP[op]
+        if left.kind == "const":
+            _fail()
+        if negate:
+            op = _INVERT[op]
+        if left.kind == "clock":
+            return self._clock(left, op, right)
+        if left.kind == "age":
+            if right.kind != "const" or not self._is_number(right.constant):
+                _fail()
+            key = {
+                "gt": "unchanged_more",
+                "gteq": "unchanged_more",
+                "lt": "unchanged_less",
+                "lteq": "unchanged_less",
+            }.get(op)
+            if key is None:
+                _fail()
+            return p.t(key, s=left.nominative, n=p.number(right.constant))
+        # Attribute sind auch ohne Umwandlung Zahlen, dürfen aber mit Text verglichen werden
+        as_number = left.numeric and left.kind != "attr"
+        if op in ("in", "notin"):
+            if right.kind != "const" or not isinstance(right.constant, list) or as_number:
+                _fail()
+            if not right.constant or not all(isinstance(x, str) for x in right.constant):
+                _fail()
+            return self._matches(left, right.constant, op == "notin")
+        if right.kind == "const" and isinstance(right.constant, str):
+            if op not in ("eq", "ne") or as_number:
+                _fail()
+            return self._matches(left, [right.constant], op == "ne")
+        # Ab hier Zahlen. Ein Vergleich von Text mit Zahl wäre in HA immer falsch: nicht schönreden.
+        if not left.numeric or left.kind in ("name", "trigger_id"):
+            _fail()
+        if right.kind == "const":
+            if not self._is_number(right.constant):
+                _fail()
+            nominative = dative = p.number(right.constant)
+        elif right.numeric:
+            nominative, dative = right.nominative, right.dative
+        else:
+            _fail()
+        subject = left.nominative
+        if op == "gt":
+            return p.t("above", s=subject, a=dative)
+        if op == "lt":
+            return p.t("below", s=subject, b=dative)
+        if right.kind != "const":
+            _fail()
+        key = {
+            "gteq": "at_least",
+            "lteq": "at_most",
+            "eq": "equals",
+            "ne": "equals_not",
+        }[op]
+        return p.t(key, s=subject, a=nominative)
+
+    def _matches(self, left: Value, wanted: list[str], negate: bool) -> str:
+        p = self._p
+        if left.kind == "state":
+            return p.state_clause(left.entity, wanted, negate)
+        if left.kind == "trigger_id":
+            clause = p.t("trigger_was", x=p.trigger_ids(wanted))
+            return p.t("not_true", x=clause) if negate else clause
+        if left.kind in ("attr", "trigger"):
+            names = [p.state_name("", x) for x in wanted]
+            if negate:
+                return p.none_of("attr_is", left.nominative, names)
+            return p.t("attr_is", s=left.nominative, x=p.join(names, "or"))
+        _fail()
+
+    def _clock(self, left: Value, op: str, right: Value) -> str:
+        """Vergleiche mit der aktuellen Uhrzeit oder dem Datum."""
+        p = self._p
+        part = left.constant
+        if right.kind != "const" or part == "now":
+            _fail()
+        wanted = right.constant
+        if part == "time":
+            if not isinstance(wanted, str) or not re.fullmatch(r"\d{2}:\d{2}(:\d{2})?", wanted):
+                _fail()
+            if op in ("gt", "gteq"):
+                return p.t("time_from", a=p.clock(wanted))
+            if op in ("lt", "lteq"):
+                return p.t("time_before", b=p.clock(wanted))
+            _fail()
+        if part == "hour":
+            if not isinstance(wanted, int) or isinstance(wanted, bool):
+                _fail()
+            if op in ("lteq", "gt"):
+                wanted, op = wanted + 1, {"lteq": "lt", "gt": "gteq"}[op]
+            if not 0 <= wanted <= 24:
+                _fail()
+            if op == "lt":
+                return p.t("time_before", b=p.clock(f"{wanted:02d}:00"))
+            if op == "gteq":
+                return p.t("time_from", a=p.clock(f"{wanted:02d}:00"))
+            if op == "eq" and wanted < 24:
+                return p.t(
+                    "time_between",
+                    a=p.clock(f"{wanted:02d}:00"),
+                    b=p.clock(f"{(wanted + 1) % 24:02d}:00"),
+                )
+            _fail()
+        table, first = {
+            "weekday": (p.weekday_names(), 0),
+            "isoweekday": (p.weekday_names(), 1),
+            "month": (p.month_names(), 1),
+        }[part]
+        size = len(table)
+        if op in ("in", "notin") and isinstance(wanted, list):
+            chosen = list(wanted)
+            negate = op == "notin"
+        elif isinstance(wanted, int) and not isinstance(wanted, bool):
+            span = range(first, first + size)
+            chosen = {
+                "eq": [wanted],
+                "ne": [wanted],
+                "lt": [x for x in span if x < wanted],
+                "lteq": [x for x in span if x <= wanted],
+                "gt": [x for x in span if x > wanted],
+                "gteq": [x for x in span if x >= wanted],
+            }.get(op, [])
+            negate = op == "ne"
+        else:
+            _fail()
+        if not chosen or not all(
+            isinstance(x, int) and not isinstance(x, bool) and first <= x < first + size
+            for x in chosen
+        ):
+            _fail()
+        if part != "month" and sorted(x - first for x in chosen) == [0, 1, 2, 3, 4]:
+            clause = p.t("day_range")
+            return p.t("not_true", x=clause) if negate else clause
+        clause = p.t(
+            "month_is" if part == "month" else "day_is",
+            x=p.join([table[x - first] for x in chosen], "or"),
+        )
+        return p.t("not_true", x=clause) if negate else clause
+
+    # -- Werte --------------------------------------------------------------------------------
+
+    def _describe(self, node: nodes.Node, variables: dict[str, nodes.Node], depth: int) -> str:
+        """Kurzbeschreibung eines Werts für Texte und Datenfelder."""
+        p = self._p
+        if depth > MAX_DEPTH:
+            _fail()
+        if isinstance(node, nodes.CondExpr) and node.expr2 is not None:
+            return p.t(
+                "v_choice",
+                a=self._describe(node.expr1, variables, depth + 1),
+                b=self._describe(node.expr2, variables, depth + 1),
+                x=self._cond(node.test, False, variables, depth + 1),
+            )
+        value = self._value(node, variables, depth + 1)
+        if value.kind == "const":
+            return p.plain_value(value.constant)
+        if not value.short:
+            _fail()
+        return value.short
+
+    def _constant(self, node: nodes.Node, variables: dict[str, nodes.Node]) -> Any:
+        """Fester Wert, auch aus einer Zuweisung oder als Liste."""
+        if isinstance(node, nodes.Const):
+            return node.value
+        if (
+            isinstance(node, nodes.Neg)
+            and isinstance(node.node, nodes.Const)
+            and self._is_number(node.node.value)
+        ):
+            return -node.node.value
+        if isinstance(node, (nodes.List, nodes.Tuple)):
+            return [self._constant(item, variables) for item in node.items]
+        if isinstance(node, nodes.Name) and node.name in variables:
+            rest = {k: v for k, v in variables.items() if k != node.name}
+            return self._constant(variables[node.name], rest)
+        _fail()
+
+    @staticmethod
+    def _is_number(value: Any) -> bool:
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+    def _state(self, entity: str) -> Value:
+        p = self._p
+        name = p.entity(entity)
+        return Value(
+            "state",
+            p.t("v_state", x=name),
+            p.t("v_state_dat", x=name),
+            p.t("v_state_short", x=name),
+            entity=entity,
+        )
+
+    def _attribute(self, entity: str, attribute: str) -> Value:
+        p = self._p
+        parts = {"a": p.tech(attribute), "x": p.entity(entity)}
+        return Value(
+            "attr",
+            p.t("v_attr", **parts),
+            p.t("v_attr_dat", **parts),
+            p.t("v_attr_short", **parts),
+            entity=entity,
+            numeric=True,
+        )
+
+    def _simple(self, kind: str, key: str) -> Value:
+        p = self._p
+        return Value(kind, p.t(key), p.t(f"{key}_dat"), p.t(f"{key}_short"))
+
+    @staticmethod
+    def _path(node: nodes.Node) -> list[str] | None:
+        """``states.light.flur.state`` als Liste, sonst ``None``."""
+        parts: list[str] = []
+        while True:
+            if isinstance(node, nodes.Getattr):
+                parts.append(node.attr)
+                node = node.node
+            elif (
+                isinstance(node, nodes.Getitem)
+                and isinstance(node.arg, nodes.Const)
+                and isinstance(node.arg.value, str)
+            ):
+                parts.append(node.arg.value)
+                node = node.node
+            elif isinstance(node, nodes.Name):
+                parts.append(node.name)
+                return parts[::-1]
+            else:
+                return None
+
+    def _value(self, node: nodes.Node, variables: dict[str, nodes.Node], depth: int) -> Value:
+        if depth > MAX_DEPTH:
+            _fail()
+        if isinstance(node, (nodes.Const, nodes.List, nodes.Tuple, nodes.Neg)):
+            constant = self._constant(node, variables)
+            return Value("const", constant=constant, numeric=self._is_number(constant))
+        if isinstance(node, nodes.Name):
+            if node.name not in variables:
+                _fail()
+            rest = {k: v for k, v in variables.items() if k != node.name}
+            return self._value(variables[node.name], rest, depth + 1)
+        if isinstance(node, nodes.Filter) and node.node is not None:
+            inner = self._value(node.node, variables, depth + 1)
+            if node.name in _PASS_FILTERS:
+                if node.name in ("float", "int", "round"):
+                    if inner.kind in ("clock", "const", "name", "trigger_id"):
+                        _fail()
+                    return self._as_number(inner)
+                return inner
+            if node.name in _CASE_FILTERS and inner.kind in (
+                "state",
+                "attr",
+                "trigger",
+            ):
+                return inner
+            _fail()
+        if isinstance(node, (nodes.Add, nodes.Sub, nodes.Mul, nodes.Div)):
+            return self._arithmetic(node, variables, depth)
+        if (
+            isinstance(node, nodes.Getattr)
+            and node.attr in ("hour", "month")
+            and isinstance(node.node, nodes.Call)
+            and isinstance(node.node.node, nodes.Name)
+            and node.node.node.name == "now"
+        ):
+            return Value("clock", constant=node.attr, numeric=True)
+        path = self._path(node)
+        if path is not None:
+            return self._from_path(path)
+        if isinstance(node, nodes.Call):
+            return self._value_call(node, variables, depth)
+        _fail()
+
+    @staticmethod
+    def _as_number(value: Value) -> Value:
+        return Value(
+            value.kind,
+            value.nominative,
+            value.dative,
+            value.short,
+            value.entity,
+            value.constant,
+            True,
+        )
+
+    def _arithmetic(
+        self, node: nodes.BinExpr, variables: dict[str, nodes.Node], depth: int
+    ) -> Value:
+        p = self._p
+        if isinstance(node, nodes.Sub):
+            entity = self._age(node.left, node.right)
+            if entity:
+                return Value("age", p.entity(entity), entity=entity, numeric=True)
+        left = self._value(node.left, variables, depth + 1)
+        right = self._value(node.right, variables, depth + 1)
+        if not (left.numeric and right.numeric):
+            _fail()
+        if "age" in (left.kind, right.kind) or "clock" in (left.kind, right.kind):
+            _fail()
+
+        def word(value: Value) -> str:
+            return p.number(value.constant) if value.kind == "const" else value.short
+
+        key = {
+            nodes.Add: "v_plus",
+            nodes.Sub: "v_minus",
+            nodes.Mul: "v_times",
+            nodes.Div: "v_by",
+        }[type(node)]
+        phrase = p.t(key, a=word(left), b=word(right))
+        return Value("sum", phrase, phrase, phrase, numeric=True)
+
+    def _age(self, left: nodes.Node, right: nodes.Node) -> str | None:
+        """``now() - states.x.y.last_changed``, auch mit ``as_timestamp``."""
+
+        def unwrap(node: nodes.Node) -> nodes.Node:
+            if (
+                isinstance(node, nodes.Call)
+                and isinstance(node.node, nodes.Name)
+                and node.node.name == "as_timestamp"
+                and len(node.args) == 1
+            ):
+                return node.args[0]
+            return node
+
+        start, end = unwrap(left), unwrap(right)
+        if (start is left) != (end is right):
+            return None
+        if not (
+            isinstance(start, nodes.Call)
+            and isinstance(start.node, nodes.Name)
+            and start.node.name == "now"
+        ):
+            return None
+        path = self._path(end)
+        if path and len(path) == 4 and path[0] == "states" and path[3] == "last_changed":
+            entity = f"{path[1]}.{path[2]}"
+            return entity if self._is_entity(entity) else None
+        return None
+
+    def _from_path(self, path: list[str]) -> Value:
+        if path[0] == "states" and len(path) >= 4:
+            entity = f"{path[1]}.{path[2]}"
+            if self._is_entity(entity):
+                if path[3:] == ["state"]:
+                    return self._state(entity)
+                if path[3] == "attributes" and len(path) == 5:
+                    return self._attribute(entity, path[4])
+        if path in (["trigger", "to_state", "state"], ["trigger", "to_state", "name"]):
+            if path[-1] == "name":
+                return self._simple("name", "v_trigger_name")
+            return self._simple("trigger", "v_new_state")
+        if path == ["trigger", "from_state", "state"]:
+            return self._simple("trigger", "v_old_state")
+        if path == ["trigger", "to_state", "attributes", "friendly_name"]:
+            return self._simple("name", "v_trigger_name")
+        if path == ["trigger", "id"]:
+            return Value("trigger_id")
+        _fail()
+
+    def _value_call(self, node: nodes.Call, variables: dict[str, nodes.Node], depth: int) -> Value:
+        p = self._p
+        if node.kwargs or node.dyn_args or node.dyn_kwargs:
+            _fail()
+        if isinstance(node.node, nodes.Name):
+            name = node.node.name
+            if name == "states" and len(node.args) == 1:
+                entity = self._constant(node.args[0], variables)
+                if self._is_entity(entity):
+                    return self._state(entity)
+            elif name == "state_attr" and len(node.args) == 2:
+                entity = self._constant(node.args[0], variables)
+                attribute = self._constant(node.args[1], variables)
+                if self._is_entity(entity) and isinstance(attribute, str):
+                    return self._attribute(entity, attribute)
+            elif name in _PASS_CALLS and node.args:
+                inner = self._value(node.args[0], variables, depth + 1)
+                if inner.kind in ("state", "attr", "trigger", "sum"):
+                    return self._as_number(inner)
+            elif name == "now" and not node.args:
+                return Value("clock", short=p.t("v_now_short"), constant="now")
+            _fail()
+        if isinstance(node.node, nodes.Getattr) and isinstance(node.node.node, nodes.Call):
+            method, inner_call = node.node.attr, node.node.node
+            is_now = isinstance(inner_call.node, nodes.Name) and inner_call.node.name == "now"
+            if is_now and method in ("weekday", "isoweekday") and not node.args:
+                return Value("clock", constant=method, numeric=True)
+            if is_now and method == "strftime" and len(node.args) == 1:
+                pattern = self._constant(node.args[0], variables)
+                if pattern in ("%H:%M", "%H:%M:%S"):
+                    return Value("clock", short=p.t("v_now_short"), constant="time")
+        if isinstance(node.node, nodes.Getattr) and node.node.attr == "total_seconds":
+            inner = node.node.node
+            if isinstance(inner, nodes.Sub):
+                entity = self._age(inner.left, inner.right)
+                if entity:
+                    return Value("age", p.entity(entity), entity=entity, numeric=True)
+        _fail()

@@ -1,0 +1,51 @@
+{
+  "title": "Hausbuch",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up Hausbuch",
+        "description": "Hausbuch reads your installation and turns it into a handbook. Nothing in Home Assistant is changed. The first run starts right away in the background. Afterwards you will find the house book in the sidebar."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Hausbuch is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Settings",
+        "data": {
+          "day": "Day of the month",
+          "time": "Time",
+          "ai_enabled": "Use AI",
+          "ai_entity": "AI entity",
+          "ai_level": "What the AI may see",
+          "language": "Language"
+        },
+        "data_description": {
+          "day": "The house book is rebuilt on this day.",
+          "ai_enabled": "The AI adds texts and guesses. Once enabled, the monthly run uses it automatically as well, which may cost money depending on the provider. Without it the house book is fully usable.",
+          "ai_entity": "Leave empty to use the AI preferred in Home Assistant.",
+          "ai_level": "Secrets are always removed. Device names and your own texts stay readable at both levels. Hausbuch only recognises names of people who are set up in Home Assistant as a person or user.",
+          "language": "Applies to the book, the user interface and the sidebar entry. After a change the book is written again."
+        }
+      }
+    }
+  },
+  "selector": {
+    "ai_level": {
+      "options": {
+        "public": "People, rooms and network addresses replaced, device names not",
+        "owner": "Everything in plain text except secrets"
+      }
+    },
+    "language": {
+      "options": {
+        "auto": "Same as Home Assistant",
+        "de": "Deutsch",
+        "en": "English"
+      }
+    }
+  }
+}

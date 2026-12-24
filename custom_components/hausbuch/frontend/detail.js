@@ -1,0 +1,229 @@
+// Themen- und Objektseite. Überschriften stehen wie Randtitel links neben dem Text.
+const Q = new URL(import.meta.url).search;
+const { h, icon, chunked, colorOf, LOGIC } = await import(`./base.js${Q}`);
+const { vignette } = await import(`./house.js${Q}`);
+const { flowView } = await import(`./flow.js${Q}`);
+const { origin, prose, button, question, noteEditor, reasonBlock, reasonEditor, editDialog, moveDialog, finding, ref, opener, nameOf, kindOf, source, loadMany, chPath } = await import(`./common.js${Q}`);
+
+const section = (app, key, ...body) => h("section", { class: `sec sec-${key}`, id: `s-${key}` }, h("h2", {}, app.t(`s.${key}`)), h("div", { class: "secbody" }, ...body));
+
+function pageNav(app, root, keys) {
+  return h("nav", { class: "onpage", "aria-label": app.t("s.on_page") }, keys.map((k) => h("button", { type: "button", onclick: () => { const el = root().querySelector(`#s-${k}`); el?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" }); } }, app.t(`s.${k}`))));
+}
+
+// ---- Schritte
+/** Entitätsnamen im Satz werden zu Verweisen; was nicht im Satz vorkommt, steht darunter. */
+function sentence(app, text, ids) {
+  let parts = [text || ""];
+  const rest = [];
+  for (const id of ids) {
+    const name = nameOf(app, id);
+    const i = name.length > 2 ? parts.findIndex((p) => typeof p === "string" && p.includes(name)) : -1;
+    if (i < 0) { rest.push(id); continue; }
+    const at = parts[i].indexOf(name);
+    parts.splice(i, 1, parts[i].slice(0, at), ref(app, id), parts[i].slice(at + name.length));
+  }
+  return [parts, rest];
+}
+
+export function steps(app, list, paper) {
+  const { t } = app;
+  if (!list?.length) return h("p", { class: "none" }, t("step.none"));
+  // Nummer 0 sind Hinweise zu Vorlage oder Parametern, kein Schritt
+  const hints = list.filter((s) => String(s.no) === "0");
+  const groups = [];
+  list.filter((s) => !hints.includes(s)).forEach((s) => { const p = ["trigger", "condition", "action"].includes(s.phase) ? s.phase : "action"; if (groups.at(-1)?.phase !== p) groups.push({ phase: p, items: [] }); groups.at(-1).items.push(s); });
+  return h("div", { class: "steps" }, hints.length > 0 && h("div", { class: "hints" }, hints.map((s) => h("p", {}, s.text))), groups.map((g) => h("section", { class: `ph ph-${g.phase}` }, h("h4", {}, t(`step.${g.phase}`)),
+    h("ol", {}, g.items.map((s) => {
+      const [words, ents] = paper ? [s.text, []] : sentence(app, s.text, new Set(s.entities || []));
+      return h("li", { class: s.disabled ? "off" : null, vars: { "--d": Math.min(5, s.depth || 0) } }, h("span", { class: "no" }, s.no || ""), h("div", {}, h("p", {}, words, s.disabled && h("span", { class: "tag" }, t("step.off"))),
+        s.note && h("p", { class: "snote" }, s.note, " ", origin(app, "ha_note")),
+        ents.length > 0 && h("p", { class: "ents" }, ents.slice(0, 6).map((e) => ref(app, e, { class: "ent" })), ents.length > 6 && ` +${ents.length - 6}`),
+        s.code && (paper ? h("pre", {}, s.code) : h("details", {}, h("summary", {}, t("step.code")), h("pre", {}, s.code)))));
+    })))));
+}
+
+function whereRow(app, o) {
+  const { t } = app;
+  const s = source(app, o);
+  return h("li", {}, h("div", { class: "wname" }, ref(app, o.id), h("small", {}, t(`k.${kindOf(app, o.id)}`))), h("div", { class: "wsrc" }, h("span", {}, s.label), s.spot.map((x) => h("code", {}, x))),
+    o.link ? app.link(o.link, { class: "btn", "aria-label": `${t("src.open")}: ${o.name}` }, icon("out"), t("src.open")) : app.hass.states?.[o.id] ? button(t("src.open"), () => app.info(o.id), "", "out") : null);
+}
+
+const stateTag = (app, o) => {
+  const live = app.hass.states?.[o.id]?.state ?? o.state;
+  // „off“ heißt nur bei Automationen ausgeschaltet; ein Skript läuft dann bloß gerade nicht.
+  const s = o.missing ? "missing" : o.disabled ? "disabled" : !LOGIC.has(o.kind) || (live === "off" && o.kind !== "automation") ? null : live;
+  return ["off", "unavailable", "disabled", "missing"].includes(s) ? h("span", { class: "tag bad" }, app.t(`state.${s}`)) : null;
+};
+
+/** Knoten ohne eigenen Eintrag tragen im Buch nur ihre Kennung. */
+export const named = (app, flow) => ({ edges: flow?.edges || [], nodes: (flow?.nodes || []).map((n) => ({ id: n.id, label: app.book.objects[n.id]?.name || (n.id.startsWith(n.label) ? nameOf(app, n.id) : n.label), kind: kindOf(app, n.id) })) });
+
+// ---- Thema
+export function chapter(app, ch) {
+  const { t, book } = app;
+  const objs = ch.objects.map((id) => book.objects[id]).filter(Boolean);
+  const logic = objs.filter((o) => LOGIC.has(o.kind));
+  const ids = new Set([ch.id, ...ch.objects]);
+  let gone = false, started = false;
+  app.onclean(() => { gone = true; });
+
+  const USE = { switch: "toggle", number: "number", select: "select", time: "auto", text: "pen", script: "play", dashboard: "screen", voice: "voice", button: "touch", automatic: "auto", other: "info" };
+  const kinds = Object.keys(USE);
+  const use = [...ch.operation].map((o) => ({ ...o, kind: Object.hasOwn(USE, o.kind) ? o.kind : "other" })).sort((a, b) => kinds.indexOf(a.kind) - kinds.indexOf(b.kind));
+  const useList = use.length ? h("ul", { class: "use" }, use.map((o) => h("li", {}, icon(USE[o.kind]), h("span", { class: "ukind" }, t(`use.${o.kind}`)), h("span", {}, o.kind === "dashboard" && o.link ? app.link(o.link, {}, o.text) : book.objects[o.object] ? ref(app, o.object, {}, o.text) : o.text)))) : h("p", { class: "none" }, t("use.none"));
+
+  const stepBox = (o, i) => {
+    const key = `st:${o.id}`;
+    const body = h("div", { class: "sbody" });
+    let asked = false;
+    const load = () => {
+      if (asked) return; asked = true;
+      const old = app.peek(o.id);
+      body.replaceChildren(old ? steps(app, old.steps) : h("p", { class: "none" }, t("loading")));
+      app.full(o.id).then((f) => { if (!gone) body.replaceChildren(steps(app, f.steps)); }).catch(() => { asked = false; if (!gone) body.replaceChildren(h("p", { class: "none" }, t("err.load"), " ", button(t("retry"), load, "quiet"))); });
+    };
+    if (i === 0 && !app.ui.open.has(`${key}:shut`)) app.ui.open.add(key);
+    const d = h("details", { class: "obj", open: app.ui.open.has(key), ontoggle: (e) => { app.ui.open[e.target.open ? "add" : "delete"](key); app.ui.open[e.target.open ? "delete" : "add"](`${key}:shut`); if (e.target.open) load(); } },
+      h("summary", {}, h("span", { class: "oname" }, h("b", {}, o.name), stateTag(app, o), o.summary && h("small", {}, o.summary)), icon("down", "chev")), body);
+    if (d.open) load();
+    return d;
+  };
+
+  // Gründe und Notizen stehen an den einzelnen Teilen; geladen wird erst, wenn der Leser in die Nähe kommt.
+  const why = h("div", { class: "whys" }), notes = h("div", { class: "notes" }), wait = h("p", { class: "none" }, t("loading"));
+  const qs = book.questions.filter((q) => ids.has(q.object));
+  const ask = h("div", { class: "stack" });
+  const drawAsk = () => ask.replaceChildren(...book.questions.filter((q) => ids.has(q.object)).slice(0, 3).map((q) => question(app, q, drawAsk)));
+  drawAsk();
+  const picker = h("div", {});
+  const addNote = () => {
+    const have = new Set([...notes.children].map((c) => c.dataset.id));
+    const free = objs.filter((o) => !have.has(o.id));
+    const sel = h("select", { onchange: () => put(sel.value) }, free.map((o) => h("option", { value: o.id }, o.name)));
+    const slot = h("div", {});
+    const shut = () => picker.replaceChildren(button(t("note.add"), addNote, "", "pen"));
+    const put = (id) => slot.replaceChildren(noteEditor(app, id, null, () => { shut(); refresh(id); }, { open: true, onclose: shut }));
+    picker.replaceChildren(h("label", { class: "notefor" }, t("note.for"), sel), slot);
+    if (free.length) put(free[0].id);
+  };
+  if (objs.length) picker.append(button(t("note.add"), addNote, "", "pen"));
+  const noNotes = h("p", { class: "none" }, t("note.none")), noWhy = h("p", { class: "none", hidden: true }, t("why.none"));
+  const block = (o, ...kids) => { const el = h("div", { class: "by" }, h("h3", {}, ref(app, o.id)), ...kids); el.dataset.id = o.id; return el; };
+  const place = (box, el, id) => { const i = ch.objects.indexOf(id); const next = [...box.children].find((c) => ch.objects.indexOf(c.dataset.id) > i); box.insertBefore(el, next || null); };
+  const empty = () => {
+    const own = notes.childElementCount > 0;
+    noNotes.hidden = own;
+    noWhy.hidden = !started || wait.isConnected || why.childElementCount > 0 || ask.childElementCount > 0;
+    noWhy.textContent = t(own ? "why.see_note" : "why.none");
+  };
+  const fill = (id, f) => {
+    for (const box of [why, notes]) [...box.children].find((c) => c.dataset.id === id)?.remove();
+    if (!f) return;
+    const guessAsked = qs.some((q) => q.object === id && q.guess);
+    const rs = (f.reasons || []).filter((r) => !(r.source === "ai_guess" && guessAsked));
+    if (rs.length) place(why, block(f, rs.map((r) => reasonBlock(app, id, r, () => refresh(id)))), id);
+    if (f.notes?.length) place(notes, block(f, f.notes.map((n) => noteEditor(app, id, n, () => refresh(id)))), id);
+    else if (app.drafts.has(`n:${id}`)) place(notes, block(f, noteEditor(app, id, null, () => refresh(id), { onclose: () => fill(id, f) })), id);
+    empty();
+  };
+  const refresh = (id) => app.full(id).then((f) => { if (!gone) { app.hold(() => { drawAsk(); fill(id, f); }); } }).catch(() => {});
+  const start = () => {
+    if (started) return; started = true;
+    app.hold(() => objs.forEach((o) => { const f = app.peek(o.id); if (f) fill(o.id, f); }));
+    loadMany(app, objs.map((o) => o.id), (id, f) => app.hold(() => fill(id, f)), () => gone).then(() => { if (!gone) { wait.remove(); empty(); } });
+  };
+
+  const pic = flowView(app, named(app, ch.flow), (n) => opener(app, n.id));
+  const files = objs.some((o) => o.source?.type === "yaml" || o.source?.file);
+  const fs = book.findings.filter((f) => !f.ignored && ids.has(f.object));
+  const limits = (ch.limits || []).map((l) => l.replace(/^(Hier endet die Sicht|The view ends here):\s*/, ""));
+  const root = h("article", { class: `page c-${colorOf(ch.color)}` },
+    h("header", { class: "chead" }, vignette(ch.color, "big", ch.nth), h("div", {}, h("h1", {}, ch.title),
+      ch.areas.length > 0 && h("p", { class: "chips" }, ch.areas.map((id) => { const a = book.areas.find((x) => x.id === id); return a && app.link(`/hausbuch/rooms/${encodeURIComponent(id)}`, { class: "chip" }, a.name); })),
+      h("div", { class: "row" }, button(t("ch.edit"), () => editDialog(app, ch), "quiet", "pen"), objs.length > 0 && button(t("ch.move"), () => moveDialog(app, ch), "quiet", "move")))),
+    pageNav(app, () => root, ["what", "use", "flow", "where", "why", "limits", "notes"]),
+    section(app, "what", prose(app, ch.summary, "lead") || h("p", { class: "none" }, t("home.no_summary")), fs.length > 0 && h("details", { class: "quietbox", open: app.ui.open.has(`f:${ch.id}`), ontoggle: (e) => app.ui.open[e.target.open ? "add" : "delete"](`f:${ch.id}`) }, h("summary", {}, t("f.n", { n: fs.length })), chunked(app, fs, (f) => finding(app, f), { size: 10, cls: "stack" }))),
+    section(app, "use", useList),
+    section(app, "flow", pic || h("p", { class: "none" }, t("flow.none")), logic.length > 0 && [h("h3", { class: "sub3" }, t("flow.steps")), chunked(app, logic, stepBox, { size: 12, cls: "objs" })]),
+    section(app, "where", chunked(app, objs, (o) => whereRow(app, o), { size: 15, tag: "ul", cls: "where" }), files && h("p", { class: "none" }, icon("info"), t("src.yaml_hint"))),
+    section(app, "why", why, wait, noWhy, ask),
+    section(app, "limits", limits.length ? [h("p", {}, t("limits.lead")), h("ul", { class: "limits" }, limits.map((l) => h("li", {}, l)))] : h("p", { class: "none" }, t("limits.none"))),
+    section(app, "notes", notes, noNotes, picker));
+  const early = objs.some((o) => app.peek(o.id) || app.drafts.keys().some((k) => k === `n:${o.id}` || k.startsWith(`r:${o.id}:`)));
+  if (early) queueMicrotask(() => { if (!gone) start(); }); else app.observe(why.parentElement, start, "1200px");
+  return root;
+}
+
+/** Aufklappbar unter KI-Texten: die Angaben aus der Konfiguration, auf die sich der Text stützt. */
+function proof(app, text, facts) {
+  const list = text.origin === "ai" ? (text.facts || []).filter((id) => typeof facts?.[id] === "string").map((id) => facts[id]) : [];
+  return list.length > 0 && h("details", { class: "quietbox proof" }, h("summary", {}, app.t("obj.proof", { n: list.length })), h("ul", { class: "limits" }, list.map((x) => h("li", {}, x))));
+}
+
+// ---- Einzelnes Teil
+export function object(app, o) {
+  const { t, book } = app;
+  let gone = false;
+  app.onclean(() => { gone = true; });
+  const chapters = o.chapters.map((c) => app.byChapter.get(c)).filter(Boolean);
+  const color = colorOf(chapters[0]?.color);
+  const area = book.areas.find((a) => a.id === o.area);
+  const body = h("div", {}, h("p", { class: "none" }, t("loading")));
+  const nav = h("div", {});
+  const root = h("article", { class: `page c-${color}` },
+    h("header", { class: "chead small" }, vignette(color, "", chapters[0]?.nth), h("div", {}, h("p", { class: "crumb" }, t(`k.${kindOf(app, o.id)}`), chapters.length > 0 && [", ", t("obj.in_chapter"), " ", chapters.map((c, i) => [i > 0 && ", ", app.link(chPath(c.id), {}, c.title)])]), h("h1", {}, o.name, " ", stateTag(app, o)),
+      h("p", { class: "facts" }, [area && app.link(`/hausbuch/rooms/${encodeURIComponent(area.id)}`, {}, area.name), ["automation", "script"].includes(o.kind) && h("span", {}, o.last_triggered ? t("obj.last", { date: t.date(o.last_triggered) }) : t("obj.never"))]),
+      h("div", { class: "row" }, o.link && app.link(o.link, { class: "btn main" }, icon("out"), t("src.open")), app.hass.states?.[o.id] && button(t("obj.state"), () => app.info(o.id)), chapters[0] && button(t("ch.move"), () => moveDialog(app, chapters[0], o.id), "quiet", "move")))),
+    nav, body);
+
+  const fill = (f) => {
+    const links = (list) => {
+      const by = new Map(list.map(([dir, e]) => { const id = dir === "out" ? e.to : e.from; return [`${id}\n${dir}${e.type}`, [dir, id, e]]; }));
+      return chunked(app, [...by.values()], ([dir, id, e]) => h("li", {}, h("span", { class: "etype" }, t(`${dir}.${e.type}`)), ref(app, id), h("small", {}, t(`k.${kindOf(app, id)}`), e.certainty === "dynamic" && `, ${t("e.dynamic")}`, e.disabled && `, ${t("step.off")}`)), { size: 20, tag: "ul", cls: "links" });
+    };
+    const READS = ["triggers", "checks", "reads", "shows"];
+    const into = f.edges_in || [], out = f.edges_out || [];
+    const causes = [...out.filter((e) => READS.includes(e.type)).map((e) => ["out", e]), ...into.filter((e) => !READS.includes(e.type)).map((e) => ["in", e])];
+    const effects = [...out.filter((e) => !READS.includes(e.type)).map((e) => ["out", e]), ...into.filter((e) => READS.includes(e.type)).map((e) => ["in", e])];
+    // Auslöser stehen als Kante „von der Automation zum Auslöser“; im Bild sollen sie von links kommen.
+    const near = new Map([[o.id, { id: o.id, label: o.name, kind: o.kind }]]), es = [];
+    for (const e of [...into, ...out]) {
+      const other = e.from === o.id ? e.to : e.from;
+      if (!near.has(other)) { if (near.size > 11) continue; near.set(other, { id: other, label: nameOf(app, other), kind: kindOf(app, other) }); }
+      const turn = READS.includes(e.type);
+      es.push({ from: turn ? e.to : e.from, to: turn ? e.from : e.to, type: e.type });
+    }
+    const pic = es.length > 1 ? flowView(app, { nodes: [...near.values()], edges: es }, (n) => (n.id === o.id ? null : opener(app, n.id))) : null;
+    const texts = (f.texts || []).filter((x) => x.text);
+    const fs = (f.findings || []).map((id) => book.findings.find((x) => x.id === id)).filter((x) => x && !x.ignored);
+    const qs = h("div", { class: "stack" });
+    const drawQ = () => qs.replaceChildren(...book.questions.filter((q) => q.object === o.id).map((q) => question(app, q, () => app.render())));
+    drawQ();
+    const guessAsked = book.questions.some((q) => q.object === o.id && q.guess);
+    const rs = (f.reasons || []).filter((r) => !(r.source === "ai_guess" && guessAsked));
+    const s = source(app, f);
+    const hasSteps = f.steps?.length > 0;
+    nav.replaceChildren(pageNav(app, () => root, ["what", "flow", "where", "why", "notes"]));
+    body.replaceChildren(
+      section(app, "what", f.description && h("p", { class: "prose lead" }, f.description, " ", origin(app, "ha_description")), texts.length ? texts.map((x) => h("div", {}, prose(app, x, f.description ? "" : "lead"), proof(app, x, f.facts))) : f.summary ? prose(app, { text: f.summary, origin: "rule" }, f.description ? "" : "lead") : !f.description && h("p", { class: "none" }, t("home.no_summary")),
+        fs.length > 0 && h("div", { class: "stack" }, fs.map((x) => finding(app, x, true)))),
+      section(app, "flow", pic, hasSteps && steps(app, f.steps), f.mode_text && h("p", { class: "none" }, icon("info"), f.mode_text), !pic && !hasSteps && h("p", { class: "none" }, t("step.none")),
+        (causes.length || effects.length) > 0 && h("div", { class: "two" }, causes.length > 0 && h("div", {}, h("h3", {}, t("obj.in")), links(causes)), effects.length > 0 && h("div", {}, h("h3", {}, t("obj.out")), links(effects)))),
+      section(app, "where", h("p", {}, s.label, s.spot.map((x) => [" ", h("code", {}, x)])), h("p", { class: "facts" }, h("code", {}, o.id), f.mode && !f.mode_text && h("span", {}, t("obj.mode", { mode: f.mode }))), f.source?.type === "yaml" && h("p", { class: "none" }, icon("info"), t("src.yaml_hint")),
+        Object.keys(f.blueprint_inputs || {}).length > 0 && [h("h3", {}, t("obj.inputs")), h("dl", { class: "inputs" }, Object.entries(f.blueprint_inputs).map(([k, v]) => [h("dt", {}, k), h("dd", {}, typeof v === "string" && (app.book.objects[v] || app.hass.states?.[v]) ? ref(app, v) : typeof v === "object" ? h("code", {}, JSON.stringify(v)) : String(v))]))],
+        f.dynamic?.length > 0 && h("p", { class: "none" }, icon("info"), h("span", {}, t("obj.dynamic"), " ", f.dynamic.map((x, i) => [i > 0 && ", ", h("code", {}, x)]))),
+        f.yaml && h("details", { class: "quietbox" }, h("summary", {}, t("obj.yaml")), h("p", { class: "none" }, t("obj.yaml_t")), h("pre", {}, f.yaml))),
+      section(app, "why", rs.map((r) => reasonBlock(app, o.id, r, again)), qs,
+        !rs.length && !qs.childElementCount && h("p", { class: "none" }, t(f.notes?.length ? "why.see_note" : "why.none")),
+        LOGIC.has(o.kind) && (app.drafts.has(`r:${o.id}:`) || (!rs.some((r) => r.editable) && !qs.childElementCount)) && reasonEditor(app, o.id, null, again)),
+      section(app, "notes", f.notes?.length ? f.notes.map((n) => noteEditor(app, o.id, n, again)) : noteEditor(app, o.id, null, again)));
+  };
+  const again = () => load();
+  const old = app.peek(o.id);
+  if (old) fill(old);
+  const load = () => app.full(o.id).then((f) => { if (!gone && (body.dataset.old || JSON.stringify(f) !== JSON.stringify(old))) app.hold(() => fill(f)); body.dataset.old = "1"; }).catch(() => { if (!gone && !old) body.replaceChildren(h("p", { class: "none" }, t("err.load"), " ", button(t("retry"), load))); });
+  load();
+  return root;
+}

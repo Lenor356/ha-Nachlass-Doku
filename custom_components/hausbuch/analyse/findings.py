@@ -1,0 +1,258 @@
+"""Auffälligkeiten mit ehrlicher Sicherheit. Es wird nie zum Löschen geraten."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Mapping
+from datetime import datetime
+from typing import Any
+
+from ..collect.refs import seconds
+from ..const import LONG_WAIT_SECONDS
+from ..models import RefResult, stable_id
+from .graph import Graph
+from .i18n import t
+
+_MAX_USERS = 5
+
+
+def _duration(language: str, value: float) -> str:
+    if value >= 7200:
+        return t(language, "duration.hours", value=f"{value / 3600:g}"[:6])
+    return t(language, "duration.minutes", value=f"{value / 60:g}"[:6])
+
+
+class FindingBuilder:
+    """Wendet alle Regeln an. Die Kennung eines Befunds bleibt über Läufe hinweg gleich."""
+
+    def __init__(
+        self,
+        objects: Mapping[str, dict[str, Any]],
+        results: Mapping[str, RefResult],
+        graph: Graph,
+        *,
+        language: str,
+        now: datetime,
+        disabled_entities: set[str],
+        states: Mapping[str, Any],
+        unavailable_since: Mapping[str, str],
+        mentions: set[str],
+        exposed: set[str],
+        sources_complete: bool,
+        configs: Mapping[str, Any],
+        broken: set[str],
+        ignored: Mapping[str, Any],
+        former: Mapping[str, str] | None = None,
+    ) -> None:
+        """Alle Eingaben sind fertige Daten, HA wird nicht mehr gebraucht."""
+        self.objects = objects
+        self.results = results
+        self.graph = graph
+        self.language = language
+        self.now = now
+        self.disabled_entities = disabled_entities
+        self.states = states
+        self.unavailable_since = unavailable_since
+        self.mentions = mentions
+        self.exposed = exposed
+        self.sources_complete = sources_complete
+        self.configs = configs
+        self.broken = broken
+        self.ignored = ignored
+        self.former = former or {}
+        self.moved: dict[str, str] = {}
+        self.findings: dict[str, dict[str, Any]] = {}
+
+    def add(
+        self,
+        rule: str,
+        severity: str,
+        certainty: str,
+        object_id: str,
+        key: str = "",
+        *,
+        texts: str | None = None,
+        detail: str | None = None,
+        **values: Any,
+    ) -> None:
+        """Einen Befund aufnehmen."""
+        obj = self.objects[object_id]
+        texts = texts or rule
+        finding_id = stable_id("f-", rule, obj["uid"], key)
+        ignored = finding_id in self.ignored
+        if not ignored and (old := self.former.get(obj["uid"])):
+            old_id = stable_id("f-", rule, old, key)
+            if ignored := old_id in self.ignored:
+                self.moved[old_id] = finding_id
+        values.setdefault("object", obj["name"])
+        self.findings[finding_id] = {
+            "id": finding_id,
+            "rule": rule,
+            "severity": severity,
+            "certainty": certainty,
+            "object": object_id,
+            "title": t(self.language, f"{texts}.title", **values),
+            "detail": t(self.language, detail or f"{texts}.detail", **values),
+            "check": t(self.language, f"{texts}.check"),
+            "ignored": ignored,
+        }
+
+    def build(self) -> list[dict[str, Any]]:
+        """Alle Regeln anwenden, schwerste Befunde zuerst."""
+        for object_id, obj in self.objects.items():
+            if result := self.results.get(object_id):
+                self._missing(object_id, result)
+                if obj["kind"] in ("automation", "script"):
+                    self._waits(object_id, result)
+            if obj["kind"] == "automation":
+                self._automation(object_id, obj)
+            elif obj["kind"] == "helper":
+                self._helper(object_id)
+            if object_id in self.broken:
+                self.add("broken", "warning", "high", object_id)
+        self._opposites()
+        self._unavailable()
+        severity = {"warning": 0, "hint": 1, "info": 2}
+        certainty = {"high": 0, "medium": 1, "low": 2}
+        return sorted(
+            self.findings.values(),
+            key=lambda f: (severity[f["severity"]], certainty[f["certainty"]], f["title"]),
+        )
+
+    def _missing(self, object_id: str, result: RefResult) -> None:
+        places: dict[tuple[str, str], list[Any]] = defaultdict(list)
+        for item in result.missing:
+            places[(item.kind, item.ref)].append(item)
+        for (kind, ref), items in places.items():
+            active = [i for i in items if not i.disabled]
+            certainty = "high" if any(i.certainty == "high" for i in items) else "medium"
+            self.add(
+                "missing_entity",
+                # Ein abgeschalteter Schritt richtet keinen Schaden an.
+                "warning" if active else "info",
+                certainty,
+                object_id,
+                f"{kind}:{ref}",
+                kind=t(self.language, f"kind.{kind}"),
+                ref=ref,
+                where=", ".join(dict.fromkeys(i.where for i in items[:3])) or "–",
+            )
+        for ref in {r.to for r in result.refs if not r.disabled} & self.disabled_entities:
+            self.add("disabled_target", "warning", "high", object_id, ref, ref=ref)
+
+    def _waits(self, object_id: str, result: RefResult) -> None:
+        longest: dict[str, Any] = {}
+        for wait in result.waits:
+            if wait.seconds >= LONG_WAIT_SECONDS and (
+                wait.kind not in longest or wait.seconds > longest[wait.kind].seconds
+            ):
+                longest[wait.kind] = wait
+        for wait in longest.values():
+            self.add(
+                "long_wait",
+                # Wer auf den HA-Start reagiert, hat den Fall vermutlich bedacht.
+                "info" if result.has_start_trigger else "hint",
+                "medium" if result.has_start_trigger else "high",
+                object_id,
+                wait.kind,
+                kind=t(self.language, f"wait.{wait.kind}"),
+                duration=_duration(self.language, wait.seconds),
+                where=wait.where,
+            )
+
+    def _automation(self, object_id: str, obj: dict[str, Any]) -> None:
+        if object_id in self.broken:
+            return
+        if obj["state"] == "off":
+            self.add("disabled", "info", "high", object_id)
+        elif obj["state"] == "on" and obj["last_triggered"] is None:
+            self.add("never", "info", "medium", object_id)
+
+    def _helper(self, object_id: str) -> None:
+        used = self.graph.into.get(object_id) or object_id in self.mentions
+        if object_id.startswith("timer."):
+            config = self.configs.get(object_id)
+            duration = seconds(config.get("duration")) if isinstance(config, Mapping) else None
+            short = duration is not None and 0 < duration < LONG_WAIT_SECONDS
+            if used and config and not config.get("restore") and not short:
+                self.add("timer_restore", "hint", "high", object_id)
+        if used or object_id in self.exposed:
+            return
+        if object_id.startswith("schedule."):
+            certainty = "low"
+        else:
+            certainty = "medium" if self.sources_complete else "low"
+        self.add("unused_helper", "info", certainty, object_id)
+
+    def _opposites(self) -> None:
+        by_trigger: dict[str, list[str]] = defaultdict(list)
+        for object_id, result in self.results.items():
+            obj = self.objects.get(object_id)
+            if obj and obj["kind"] == "automation" and obj["state"] != "off":
+                for key in result.trigger_keys:
+                    by_trigger[key].append(object_id)
+        for trigger, members in sorted(by_trigger.items()):
+            if not 2 <= len(members) <= 20:
+                continue
+            for index, first in enumerate(sorted(members)):
+                for second in sorted(members)[index + 1 :]:
+                    on_off = {"on": "off", "off": "on"}
+                    left, right = self.results[first].switches, self.results[second].switches
+                    clash = sorted(
+                        e
+                        for e, s in left
+                        if (e, on_off[s]) in right
+                        and (e, on_off[s]) not in left
+                        and (e, s) not in right
+                    )
+                    if clash:
+                        self.add(
+                            "opposite",
+                            "hint",
+                            "low",
+                            first,
+                            f"{self.objects[second]['uid']}:{clash[0]}",
+                            other=self.objects[second]["name"],
+                            ref=clash[0],
+                            trigger=trigger.split(":", 1)[-1].removesuffix(":*"),
+                        )
+
+    def _unavailable(self) -> None:
+        for object_id, obj in self.objects.items():
+            state = self.states.get(object_id)
+            if state is None or state.state != "unavailable" or obj["kind"] in ("automation",):
+                continue
+            users = [
+                u
+                for u in self.graph.users(object_id)
+                if u in self.objects and self.objects[u]["kind"] != "dashboard"
+            ]
+            if not users:
+                continue
+            names = ", ".join(str(self.objects[u]["name"]) for u in users[:_MAX_USERS])
+            if len(users) > _MAX_USERS:
+                names += " " + t(self.language, "more", count=len(users) - _MAX_USERS)
+            days = 0
+            if since := self.unavailable_since.get(object_id):
+                try:
+                    days = (self.now - datetime.fromisoformat(since)).days
+                except TypeError, ValueError:
+                    days = 0
+            if state.attributes.get("restored"):
+                kind, severity, certainty = "restored", "warning", "high"
+            elif days >= 1:
+                kind, severity = "since", "warning"
+                certainty = "high" if days >= 7 else "medium"
+            else:
+                kind, severity, certainty = "now", "info", "low"
+            self.add(
+                "unavailable",
+                severity,
+                certainty,
+                object_id,
+                detail=f"unavailable.detail.{kind}",
+                name=obj["name"],
+                ref=object_id,
+                users=names,
+                days=days,
+            )
