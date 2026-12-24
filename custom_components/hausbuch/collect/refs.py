@@ -233,6 +233,8 @@ class RefCollector:
                 if match.group(1) in self.known.domains:
                     self.result.dynamic.append((f"{match.group(1)}.*", where))
             for match in _STRING_RE.finditer(region):
+                if not match.group(match.lastindex or 0):
+                    continue
                 found += self._template_string(region, match, kind, where)
         return found
 

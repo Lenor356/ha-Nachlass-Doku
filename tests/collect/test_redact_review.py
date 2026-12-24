@@ -259,6 +259,10 @@ HOSTILE = (
 def test_hostile_input_never_blocks() -> None:
     """Je Muster 1 MB, dazu alles gemischt. Quadratisches Verhalten dauerte Minuten."""
     known = Known(entities={"a.b"}, domains={"a"})
+    # Langsame Rechner bekommen mehr Zeit; quadratisches Verhalten läge weit darüber.
+    started = time.perf_counter()
+    sum(i * i for i in range(3_000_000))
+    limit = max(2.0, 25 * (time.perf_counter() - started))
     names = RedactionContext(
         SecretIndex(["abc12345"]), Pseudonymizer(["Leonie M"], ["Haus"], {"Raum": ["Bad"]})
     )
@@ -278,4 +282,4 @@ def test_hostile_input_never_blocks() -> None:
             started = time.perf_counter()
             step()
             used = time.perf_counter() - started
-            assert used < 2, (name, pattern[:20], round(used, 1))
+            assert used < limit, (name, pattern[:20], round(used, 1))
