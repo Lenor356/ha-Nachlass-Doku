@@ -1,7 +1,7 @@
 {
   "domain": "hausbuch",
   "name": "Hausbuch",
-  "after_dependencies": ["ai_task", "automation", "knx", "modbus", "mqtt", "script"],
+  "after_dependencies": ["ai_task", "automation", "hassio", "knx", "modbus", "mqtt", "script"],
   "codeowners": ["@Lenor356"],
   "config_flow": true,
   "dependencies": ["frontend", "http", "lovelace", "panel_custom", "websocket_api"],
