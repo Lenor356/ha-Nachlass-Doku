@@ -22,7 +22,16 @@ _MAX_LINE = 1000
 _MAX_HITS = 500
 # Fremder Code, Vorlagen anderer Leute und HAs eigener Speicher gehören nicht zur Konfiguration.
 _SKIPPED = frozenset(
-    {"custom_components", "blueprints", "deps", "tts", "www", "node_modules", "__pycache__"}
+    {
+        "custom_components",
+        "blueprints",
+        "deps",
+        "tts",
+        "www",
+        "themes",
+        "node_modules",
+        "__pycache__",
+    }
 )
 _KEY = re.compile(
     r"^([ \t]*(?:-[ \t]+)*)[\"']?([A-Za-z_][\w\-]{0,79})[\"']?[ \t]*:(?=\s|$)[ \t]*(.*)$"
@@ -59,6 +68,11 @@ def _is_literal(name: str, value: str) -> bool:
         return False
     value = re.sub(r"\s#.*$", "", value).strip().strip("\"'")
     if value.lower() in _NOTHING:
+        return False
+    # „pin: GPIO4“ ist ein Anschluss, „tokens: 800“ eine Menge.
+    if re.fullmatch(r"(?i)(?:gpio|[ad])\d{1,2}", value) or (
+        name.lower().rstrip("0123456789").endswith("tokens") and value.isdigit()
+    ):
         return False
     if value[:1] in ("|", ">"):
         return True

@@ -120,3 +120,34 @@ def test_disabled_target_ignore_and_stable_id() -> None:
 def test_english() -> None:
     title = build(objects(obj("automation.a", state="off")), language="en")["disabled"]["title"]
     assert title == "“automation.a” is turned off"
+
+
+def test_same_cause_becomes_one_finding() -> None:
+    gone = [Missing(f"light.weg_{n}", "entity", "views[0]") for n in range(15)]
+    finding = build(objects("automation.a"), {"automation.a": RefResult(missing=gone)})
+    text = finding["missing_entity"]
+    assert "15 Dinge" in text["title"] and "light.weg_0" in text["detail"]
+    assert "und 3 weitere" in text["detail"]
+
+    names = [f"sensor.wr_{n}" for n in range(4)]
+    items = objects("automation.a", *names, obj("device:wr", "Wechselrichter"))
+    state = SimpleNamespace(state="unavailable", attributes={})
+    options: dict[str, Any] = {
+        "edges": [edge("automation.a", n, "reads") for n in names],
+        "states": dict.fromkeys(names, state),
+        "device_of": dict.fromkeys(names, "device:wr"),
+    }
+    finding = build(items, **options)["unavailable"]
+    assert finding["object"] == "device:wr" and "4 Werte" in finding["title"]
+    again = build(items, **options, ignored={finding["id"]: {}})["unavailable"]
+    assert again["ignored"]
+
+
+def test_derived_targets_are_not_reported_as_disabled() -> None:
+    refs = [Ref("light.aus", "controls", "actions[0]", "derived")]
+    found = build(
+        objects("automation.a"),
+        {"automation.a": RefResult(refs=refs)},
+        disabled_entities={"light.aus"},
+    )
+    assert "disabled_target" not in found

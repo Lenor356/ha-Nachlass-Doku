@@ -359,3 +359,31 @@ def test_small_helpers() -> None:
     assert split_ids("light.a, light.b") == ["light.a", "light.b"]
     config = {"address": "1/2/3", "x": [{"y": "4/5/6"}], "z": "1/2"}
     assert knx_addresses(config) == ["1/2/3", "4/5/6", "1/2"]
+
+
+def test_group_target_follows_home_assistant(known: Known) -> None:
+    """Versteckte und Einstellungs-Entitäten trifft ein Bereich nicht, ein direktes Label schon."""
+    known.skipped = {"light.kueche", "light.flur"}
+    known.labelled = {"nacht": {"light.kueche"}}
+    area = action(known, {"action": "light.turn_on", "target": {"area_id": "flur"}})
+    assert pairs(area) == set()
+    label = action(known, {"action": "light.turn_on", "target": {"label_id": "nacht"}})
+    assert pairs(label) == {("light.kueche", "controls")}
+
+
+def test_label_narrowed_by_integration_and_domain(known: Known) -> None:
+    known.platforms = {"light.kueche": "hue", "switch.pumpe": "knx"}
+    for text in (
+        "{{ label_entities('nacht')\n | select('in', integration_entities('hue')) | list }}",
+        "{{ label_entities('nacht') | select('match', '^light\\\\.') | list }}",
+    ):
+        result = action(known, {"variables": {"ziel": text}})
+        assert {r.to for r in result.refs} == {"light.kueche"}, text
+
+
+def test_assigning_an_area_switches_nothing_there(known: Known) -> None:
+    step = {
+        "action": "homeassistant.add_entity_to_area",
+        "data": {"area_id": "flur", "entity_id": "switch.pumpe"},
+    }
+    assert {r.to for r in action(known, step).refs} == {"switch.pumpe"}

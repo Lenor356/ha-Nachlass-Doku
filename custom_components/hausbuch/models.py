@@ -70,6 +70,12 @@ class Known:
     labels: dict[str, set[str]] = field(default_factory=dict)
     services: set[str] = field(default_factory=set)
     domains: set[str] = field(default_factory=set)
+    # Bei einem Ziel „Bereich“ oder „Label“ lässt HA versteckte, abgeschaltete und
+    # Einstellungs-Entitäten aus.
+    skipped: set[str] = field(default_factory=set)
+    # Direkt mit dem Label versehen: Diese trifft HA auch, wenn es Einstellungen sind.
+    labelled: dict[str, set[str]] = field(default_factory=dict)
+    platforms: dict[str, str] = field(default_factory=dict)
     _sorted: list[str] | None = None
 
     def matching(self, prefix: str, suffix: str = "") -> list[str]:

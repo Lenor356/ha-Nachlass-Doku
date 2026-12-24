@@ -14,6 +14,10 @@ from .graph import Graph
 from .i18n import t
 
 _MAX_USERS = 5
+_MIN_GROUP = 3
+_MAX_DETAILS = 12
+_SEVERITY = {"warning": 0, "hint": 1, "info": 2}
+_CERTAINTY = {"high": 0, "medium": 1, "low": 2}
 
 
 def _duration(language: str, value: float) -> str:
@@ -43,6 +47,7 @@ class FindingBuilder:
         broken: set[str],
         ignored: Mapping[str, Any],
         former: Mapping[str, str] | None = None,
+        device_of: Mapping[str, str] | None = None,
     ) -> None:
         """Alle Eingaben sind fertige Daten, HA wird nicht mehr gebraucht."""
         self.objects = objects
@@ -60,6 +65,7 @@ class FindingBuilder:
         self.broken = broken
         self.ignored = ignored
         self.former = former or {}
+        self.device_of = device_of or {}
         self.moved: dict[str, str] = {}
         self.findings: dict[str, dict[str, Any]] = {}
 
@@ -112,12 +118,45 @@ class FindingBuilder:
                 self.add("broken", "warning", "high", object_id)
         self._opposites()
         self._unavailable()
-        severity = {"warning": 0, "hint": 1, "info": 2}
-        certainty = {"high": 0, "medium": 1, "low": 2}
+        self._group()
         return sorted(
             self.findings.values(),
-            key=lambda f: (severity[f["severity"]], certainty[f["certainty"]], f["title"]),
+            key=lambda f: (_SEVERITY[f["severity"]], _CERTAINTY[f["certainty"]], f["title"]),
         )
+
+    def _group(self) -> None:
+        """Gleichartiges zusammenfassen: 15 Werte eines Wechselrichters sind ein Vorfall."""
+        groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+        for finding in self.findings.values():
+            rule, object_id = finding["rule"], finding["object"]
+            if rule in ("missing_entity", "disabled_target"):
+                groups[rule, object_id].append(finding)
+            elif rule == "unavailable" and (device := self.device_of.get(object_id)):
+                groups[rule, device].append(finding)
+        for (rule, owner), items in groups.items():
+            if len(items) < _MIN_GROUP or owner not in self.objects:
+                continue
+            for item in items:
+                del self.findings[item["id"]]
+            worst = min(items, key=lambda f: (_SEVERITY[f["severity"]], _CERTAINTY[f["certainty"]]))
+            details = [i["detail"] for i in items[:_MAX_DETAILS]]
+            if len(items) > _MAX_DETAILS:
+                details.append(t(self.language, "more", count=len(items) - _MAX_DETAILS))
+            self.add(
+                rule,
+                worst["severity"],
+                worst["certainty"],
+                owner,
+                "group",
+                texts=f"{rule}.group",
+                count=len(items),
+                list=" ".join(details),
+            )
+            # Wer alle einzeln ausgeblendet hatte, will auch die Zusammenfassung nicht sehen.
+            if all(i["ignored"] for i in items):
+                self.findings[stable_id("f-", rule, self.objects[owner]["uid"], "group")][
+                    "ignored"
+                ] = True
 
     def _missing(self, object_id: str, result: RefResult) -> None:
         places: dict[tuple[str, str], list[Any]] = defaultdict(list)
@@ -137,7 +176,9 @@ class FindingBuilder:
                 ref=ref,
                 where=", ".join(dict.fromkeys(i.where for i in items[:3])) or "–",
             )
-        for ref in {r.to for r in result.refs if not r.disabled} & self.disabled_entities:
+        # Aus einem Bereich, Label oder Muster Abgeleitetes überspringt Home Assistant von selbst.
+        named = {r.to for r in result.refs if not r.disabled and r.certainty != "derived"}
+        for ref in sorted(named & self.disabled_entities):
             self.add("disabled_target", "warning", "high", object_id, ref, ref=ref)
 
     def _waits(self, object_id: str, result: RefResult) -> None:

@@ -33,19 +33,21 @@ COLORS = {
 }
 _WORDS = {
     "security": "alarm sicherheit security rauch smoke wasserleck leak einbruch kamera camera "
-    "türschloss schloss lock klingel doorbell tür door anwesenheit presence bewegungsmelder co",
+    "türschloss schloss lock klingel doorbell tür door anwesenheit presence bewegungsmelder co "
+    "fenster window türen frigate überwachung garage",
     "heating": "heizung heating wärmepumpe klima climate thermostat temperatur temperature "
     "warmwasser lüftung ventilation kühlung cooling heat feuchte humidity",
     "shade": "rollladen rolladen rollo jalousie raffstore markise beschattung shutter blind "
-    "blinds shade shading cover awning lamellen",
+    "blinds shade shading shadow cover awning lamellen",
     "light": "licht light lampe lamp beleuchtung lighting helligkeit led nachtlicht",
     "energy": "pv solar photovoltaik strom energie energy akku batterie battery wallbox laden "
     "charging charger wechselrichter inverter netz grid tarif verbrauch",
-    "garden": "garten garden bewässerung irrigation rasen mäher mower pool teich terrasse",
+    "garden": "wetter weather gewächshaus greenhouse pflanze plant garten garden bewässerung irrigation rasen mäher mower pool teich terrasse",
     "media": "musik music tv fernseher media medien radio lautsprecher speaker kino heimkino",
-    "voice": "sprache voice assist sprachassistent ansage durchsage tts alexa",
-    "system": "system neustart restart backup update wartung watchdog wächter überwachung "
+    "voice": "sprache voice assist sprachassistent ansage durchsage tts alexa jarvis ki ai llm",
+    "system": "system neustart restart backup update wartung watchdog wächter "
     "server netzwerk network",
+    "other": "wäsche waschmaschine trockner laundry washer dryer weihnachtsdeko sonstiges",
 }
 _WORD_COLORS = {word: color for color, words in _WORDS.items() for word in words.split()}
 _DOMAIN_COLORS = {
@@ -139,13 +141,21 @@ def pick_color(title: str, members: Iterable[str], names: Mapping[str, str], gra
                     score[color] += weight
                     break
 
-    vote(title, 6)
+    # Sagt der Titel, worum es geht, zählt nur er. „Gewächshaus“ handelt nicht von Türen.
+    vote(title, 1)
+    if score:
+        return max(COLORS, key=lambda c: score[c])
     for member in members:
         vote(names.get(member, member), 1)
-        for edge in graph.out.get(member, ()):
-            if edge["type"] in ("controls", "calls"):
-                if color := _DOMAIN_COLORS.get(edge["to"].split(".", 1)[0]):
-                    score[color] += 0.5
+        # Je Ablauf eine Stimme, sonst entscheidet der mit den meisten Lampen.
+        score.update(
+            {
+                _DOMAIN_COLORS.get(edge["to"].split(".", 1)[0])
+                for edge in graph.out.get(member, ())
+                if edge["type"] in ("controls", "calls")
+            }
+            - {None}
+        )
     if not score:
         return "other"
     return max(COLORS, key=lambda c: score[c])

@@ -170,6 +170,33 @@ _TEXTS: dict[str, tuple[str, str]] = {
         "Scene “{object}” is provided by an integration, its content is not visible.",
     ),
     # Befunde: Titel, Erklärung, Prüfschritt
+    "missing_entity.group.title": (
+        "„{object}“ verweist auf {count} Dinge, die es nicht gibt",
+        "“{object}” refers to {count} things that do not exist",
+    ),
+    "missing_entity.group.detail": ("{list}", "{list}"),
+    "missing_entity.group.check": (
+        "Öffnen und nachsehen, ob die Ziele umbenannt oder entfernt wurden.",
+        "Open it and check whether the targets were renamed or removed.",
+    ),
+    "disabled_target.group.title": (
+        "„{object}“ benutzt {count} abgeschaltete Entitäten",
+        "“{object}” uses {count} disabled entities",
+    ),
+    "disabled_target.group.detail": ("{list}", "{list}"),
+    "disabled_target.group.check": (
+        "Unter Einstellungen → Geräte & Dienste → Entitäten nachsehen, ob das gewollt ist.",
+        "Check under Settings → Devices & services → Entities whether this is intended.",
+    ),
+    "unavailable.group.title": (
+        "„{object}“: {count} Werte sind nicht verfügbar",
+        "“{object}”: {count} values are unavailable",
+    ),
+    "unavailable.group.detail": ("{list}", "{list}"),
+    "unavailable.group.check": (
+        "Strom, Batterie und Netzwerk des Geräts prüfen. Manche Geräte schlafen, etwa ein Wechselrichter bei Nacht.",
+        "Check power, battery and network of the device. Some devices sleep, such as an inverter at night.",
+    ),
     "missing_entity.title": (
         "„{object}“ verweist auf etwas, das es nicht gibt",
         "“{object}” refers to something that does not exist",

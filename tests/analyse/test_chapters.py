@@ -217,3 +217,16 @@ def test_view_does_not_end_at_own_events() -> None:
     graph = Graph(edge("automation.a", e, "triggers") for e in items if e.startswith("ext:"))
     limits = chapters._limits(["automation.a"], items, graph, {}, "de")
     assert len(limits) == 1 and "mein_ereignis" in limits[0]
+
+
+def test_title_decides_the_topic() -> None:
+    names = {f"automation.{n}": "Tür schließen" for n in range(5)}
+    for title, color in (
+        ("Gewächshaus", "garden"),
+        ("Shadow Control", "shade"),
+        ("Heimkino", "media"),
+        ("Jarvis (KI-Sprachsteuerung)", "voice"),
+        ("Fensterkontakte", "security"),
+        ("Ohne Hinweis", "security"),
+    ):
+        assert chapters.pick_color(title, names, names, Graph([])) == color, title

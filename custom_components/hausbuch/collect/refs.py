@@ -38,6 +38,14 @@ _ENTITY_FUNCTION_RE = re.compile(
     r"\b(?:states|is_state|is_state_attr|state_attr|has_value|state_translated|closest|distance|"
     r"device_id|area_id|area_name|floor_id|is_hidden_entity|expand)\s*[\[(]\s*(?:\[[^\]]*)?$"
 )
+_FROM_PLATFORM_RE = re.compile(
+    r"\|\s*select\(\s*['\"]in['\"]\s*,\s*integration_entities\(\s*['\"](\w+)['\"]"
+)
+_FROM_DOMAIN_RE = re.compile(
+    r"\|\s*select\(\s*['\"](?:match|search)['\"]\s*,\s*['\"]\^?([a-z_]+)(?:\\*\.|\[\.\])\s*(?:\.\*)?['\"]"
+)
+# „add_entity_to_area“: Der Bereich ist hier das Ziel der Zuordnung, nicht das Geschaltete.
+_ASSIGNS_RE = re.compile(r"_(?:to|from)_(?:area|floor|label|device)$")
 _GROUP_FUNCTION_RE = re.compile(r"\b(area_entities|label_entities)\s*\(\s*$")
 _PARTIAL_RE = re.compile(r"^([a-z_][a-z0-9_]*)\.([a-z0-9_]*)$")
 
@@ -256,7 +264,7 @@ class RefCollector:
             return self._joined(content, joined_left, joined_right, kind, where)
         if group := _GROUP_FUNCTION_RE.search(before):
             pool = self.known.areas if group.group(1) == "area_entities" else self.known.labels
-            members = sorted(pool.get(content, ()))
+            members = self._narrowed(sorted(pool.get(content, ())), region[match.end() :][:_AROUND])
             for entity_id in members:
                 self.add(entity_id, kind, where, "derived")
             return members
@@ -276,6 +284,17 @@ class RefCollector:
                 self.add(part, kind, where, "derived")
                 self.miss(part, "entity", where, "medium")
         return found
+
+    def _direct(self, key: str, value: str) -> set[str]:
+        return self.known.labelled.get(value, set()) if key == "label_id" else set()
+
+    def _narrowed(self, members: list[str], after: str) -> list[str]:
+        """Einschränkungen gleich hinter ``label_entities('x')`` beachten."""
+        for text in _FROM_PLATFORM_RE.findall(after):
+            members = [e for e in members if self.known.platforms.get(e) == text]
+        for text in _FROM_DOMAIN_RE.findall(after):
+            members = [e for e in members if e.startswith(f"{text}.")]
+        return members
 
     def _joined(self, content: str, left: bool, right: bool, kind: str, where: str) -> list[str]:
         """Zusammengesetzte Namen: ``'sensor.fenster_' ~ raum``."""
@@ -362,7 +381,9 @@ class RefCollector:
                 if value not in pool:
                     self.miss(value, key.removesuffix("_id"), where)
                     continue
-                for entity_id in sorted(pool[value]):
+                for entity_id in sorted(
+                    pool[value] - (self.known.skipped - self._direct(key, value))
+                ):
                     entity_domain = entity_id.split(".", 1)[0]
                     if domain in ("", "homeassistant") or entity_domain == domain:
                         self.add(entity_id, kind, where, "derived")
@@ -674,6 +695,11 @@ class RefCollector:
             self.miss(service, "service", where, "medium")
         self._external_service(domain, verb, service, data, where)
         self._remember_created(service, data)
+        if _ASSIGNS_RE.search(service):
+            node, data = (
+                {k: v for k, v in part.items() if k in ("entity_id", "device_id", "target")}
+                for part in (node, data)
+            )
         for source in (node.get("target"), node, data):
             if isinstance(source, (Mapping, str)):
                 found += self.target(_target_only(source), kind, where, domain)

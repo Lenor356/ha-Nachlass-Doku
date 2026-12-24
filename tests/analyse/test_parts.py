@@ -207,3 +207,22 @@ def test_yaml_section_counts() -> None:
     assert build.integration("zukunft_xy")["about"]["yaml"] == [
         {"file": "configuration.yaml", "line": 7, "items": {"light": 2, "sensor": 1}}
     ]
+
+
+def test_sensors_are_never_operable_and_plain_addresses_are_shown() -> None:
+    snap = snapshot()
+    snap.services |= {"sensor.kalibrieren", "sensor.reset"}
+    prefix = "component.zukunft_xy.config.step.user.data"
+    snap.translations |= {f"{prefix}.evcc_url": "Server", f"{prefix}.leistung": "Leistung"}
+    data = {"evcc_url": "http://192.0.2.7:7070", "leistung": "11 kW", "host": "x"}
+    snap.entries = [entry("zukunft_xy", "a", data=data)]
+    build = builder(snap)
+    about = build.integration("zukunft_xy")["about"]
+    assert about["controls"] == ["light.wolke"]
+    values = {s["name"]: s["value"] for s in about["setups"][0]["settings"]}
+    assert values["evcc_url"] == "http://192.0.2.7:7070" and values["leistung"] == "11 kW"
+    for text in (f"http://a:{SECRET}@x.de", f"https://x.de/?t={SECRET}", f"https://x.de/{SECRET}"):
+        snap.entries = [entry("zukunft_xy", "a", data={"evcc_url": text})]
+        part = builder(snap).integration("zukunft_xy")
+        assert SECRET not in json.dumps(part), text
+    assert build.app({"slug": "x_zukunft"})["about"]["related"] == ["integration:zukunft_xy"]

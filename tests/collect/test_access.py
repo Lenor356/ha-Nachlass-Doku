@@ -68,3 +68,11 @@ def test_entries_show_account_but_not_the_login() -> None:
     assert result[1]["account"] == "haus" and result[0]["host"] == "example.org"
     raw = json.dumps(result)
     assert not [v for v in VALUES if v in raw]
+
+
+def test_pins_amounts_and_themes_are_no_passwords(tmp_path: Path) -> None:
+    _write(tmp_path, "esphome/a.yaml", "sensor:\n  pin: GPIO4\nota:\n  password: wlan-geheim\n")
+    _write(tmp_path, "automations.yaml", "- x:\n    tokens: 800\n    tokens2: 1200\n")
+    _write(tmp_path, "themes/a/a.yaml", "a:\n  paper-slider-pin-color: red\n")
+    found = {(p["file"], p["name"]) for p in scan_files(str(tmp_path))["plain"]}
+    assert found == {("esphome/a.yaml", "password")}

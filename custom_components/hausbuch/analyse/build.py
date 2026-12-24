@@ -750,6 +750,9 @@ class Builder:
             broken=self.broken,
             ignored=user.get("ignored") or {},
             former={new: old for old, new in moves.items()},
+            device_of={
+                e.entity_id: f"device:{e.device_id}" for e in self.snap.entities if e.device_id
+            },
         )
         findings = rules.build()
         for finding in findings:

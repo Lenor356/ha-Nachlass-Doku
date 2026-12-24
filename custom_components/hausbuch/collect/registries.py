@@ -78,7 +78,18 @@ async def async_snapshot(hass: HomeAssistant, language: str | None = None) -> Sn
     snap.areas = part("areas", lambda: list(ar.async_get(hass).async_list_areas())) or []
     snap.floors = part("floors", lambda: list(fr.async_get(hass).async_list_floors())) or []
     snap.labels = part("labels", lambda: list(lr.async_get(hass).async_list_labels())) or []
-    snap.entries = part("integrations", lambda: list(hass.config_entries.async_entries())) or []
+    snap.entries = (
+        part(
+            "integrations",
+            lambda: [
+                # Gefundenes, das der Nutzer mit „Ignorieren“ abgelehnt hat, ist nicht eingerichtet.
+                e
+                for e in hass.config_entries.async_entries()
+                if e.source != "ignore"
+            ],
+        )
+        or []
+    )
     snap.services = (
         part(
             "services",
@@ -220,6 +231,18 @@ class Index:
             floors=floors,
             labels=labels,
             services=set(snap.services),
+            skipped={
+                e.entity_id
+                for e in snap.entities
+                if e.disabled_by or e.hidden_by or e.entity_category
+            },
+            labelled={
+                label: {
+                    e.entity_id for e in snap.entities if label in e.labels and not e.disabled_by
+                }
+                for label in labels
+            },
+            platforms={e.entity_id: e.platform for e in snap.entities},
             domains={e.split(".", 1)[0] for e in (*self.states, *self.entries)} | HELPER_DOMAINS,
         )
 

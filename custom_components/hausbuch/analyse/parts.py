@@ -29,6 +29,11 @@ _NAMING = frozenset({"action", "service", "trigger", "platform", "condition", "e
 _PASSIVE = re.compile(
     r"^(reload|see|get_|record|snapshot|enable_|disable_|start_|play_stream|turn_o)"
 )
+# Reine Anzeige, auch wenn eine Integration dafür eigene Aktionen wie „zurücksetzen“ anbietet.
+_READ_ONLY = frozenset(
+    "sensor binary_sensor weather event image sun zone person device_tracker geo_location "
+    "air_quality tag plant".split()
+)
 _NOT_LISTED = frozenset({DOMAIN, "homeassistant", "default_config", "frontend", "http", "config"})
 _RIGHTS = (
     "homeassistant_api",
@@ -51,10 +56,11 @@ _OPEN_FIELDS = frozenset(
     "device usb_path baudrate path filename folder country country_code region language currency "
     "unit unit_id slave slave_id scan_interval interval timeout ssl verify_ssl tls entity_id "
     "entities area zone radius discovery discovery_prefix connection_type transport version "
-    "tunnel_endpoint_ia individual_address multicast_group multicast_port local_ip".split()
+    "topic topic_prefix mqtt_topic discovery_topic tunnel_endpoint_ia individual_address multicast_group multicast_port local_ip".split()
 )
 _OPEN_VALUE = re.compile(
     r"^(?:\d{1,3}(?:\.\d{1,3}){3}|[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63})*\.(?:local|lan|home|fritz\.box)"
+    r"|https?://[a-z0-9.\-]{1,100}(?::\d{1,5})?/?|\d{1,4}(?:[.,]\d+)? ?(?:k?W|k?Wh|A|V|%|°C|s|min)"
     r"|/dev/[\w/.:-]+|[a-z_]+\.[a-z0-9_]+)$"
 )
 
@@ -235,7 +241,7 @@ class PartBuilder:
         self.operable: set[str] = {"light", "switch", "fan", "siren", "climate", "input_boolean"}
         for service in snap.services:
             domain, action = service.split(".", 1)
-            if not _PASSIVE.match(action):
+            if domain not in _READ_ONLY and not _PASSIVE.match(action):
                 self.operable.add(domain)
 
     def domains(self) -> list[str]:
@@ -496,6 +502,8 @@ class PartBuilder:
                 if isinstance(v, str) and len(v) < 300
             ]
             same = {plain, named} & {short, title}
+            # „evcc_intg“ zur App „evcc“: das erste Wort ist der ganze Name der App.
+            same = same or (len(short) > 3 and domain.split("_")[0] == short)
             if same or (len(host) > 4 and any(host in v for v in texts)):
                 found.append(f"integration:{domain}")
         return found
