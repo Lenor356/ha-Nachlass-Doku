@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "data": { "etage": "Etage", "geheimwort": "Zugangswort", "host": "Adresse der Zentrale" }
+      }
+    }
+  },
+  "options": { "step": { "init": { "data": { "takt": "Abfrage alle (Sekunden)" } } } },
+  "services": {
+    "springen": { "description": "Lässt die Zentrale springen.", "name": "Springen" }
+  }
+}

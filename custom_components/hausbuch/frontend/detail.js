@@ -162,8 +162,62 @@ function proof(app, text, facts) {
   return list.length > 0 && h("details", { class: "quietbox proof" }, h("summary", {}, app.t("obj.proof", { n: list.length })), h("ul", { class: "limits" }, list.map((x) => h("li", {}, x))));
 }
 
+// ---- Integration oder App
+function part(app, o) {
+  const { t, book } = app;
+  const isApp = o.kind === "app";
+  let gone = false;
+  app.onclean(() => { gone = true; });
+  const row = (isApp ? book.apps : book.integrations)?.find((i) => i.id === o.id) || {};
+  const body = h("div", {}, h("p", { class: "none" }, t("loading"))), nav = h("div", {});
+  const root = h("article", { class: "page c-system" },
+    h("header", { class: "chead small" }, vignette("system"), h("div", {}, h("p", { class: "crumb" }, app.link("/hausbuch/parts", {}, t("pt.title")), ", ", t(`k.${o.kind}`)),
+      h("h1", {}, o.name, row.trouble > 0 && h("span", { class: "tag bad" }, t("pt.trouble")), o.disabled && h("span", { class: "tag" }, t("pt.off")), row.running === false && h("span", { class: "tag" }, t("pt.stopped"))),
+      h("div", { class: "row" }, o.link && app.link(o.link, { class: "btn main" }, icon("out"), t("src.open"))))),
+    nav, body);
+  const settings = (list) => list?.length > 0 && h("dl", { class: "inputs" }, list.map((s) => [h("dt", {}, s.label), h("dd", {}, s.value === null ? h("span", { class: "none" }, t("pt.hidden")) : s.value)]));
+  const more = (total, list) => total > list.length && h("p", { class: "none" }, t("pt.more", { n: total - list.length }));
+  const entity = (id) => { const name = app.hass.states?.[id]?.attributes?.friendly_name || nameOf(app, id); return h("li", {}, book.objects[id] ? ref(app, id) : h("button", { type: "button", class: "aslink", onclick: () => app.info(id) }, name)); };
+  const web = (url) => /^https?:\/\//.test(url || "") && h("a", { href: url, target: "_blank", rel: "noreferrer noopener" }, t("pt.docs"));
+  const fill = (f) => {
+    const a = f.about || {};
+    const setups = a.setups || [], yaml = (a.yaml || []).filter((y) => y.file), provides = a.provides || [];
+    const hasSettings = setups.length || a.settings?.length || yaml.length;
+    const users = chunked(app, a.used_by || [], (id) => h("li", {}, ref(app, id), " ", h("small", {}, t(`k.${kindOf(app, id)}`))), { size: 30, tag: "ul", cls: "limits" });
+    const keys = ["what", "setup", !isApp && "gives", "used", a.actions?.length > 0 && "actions", "link", "why", "notes"].filter(Boolean);
+    nav.replaceChildren(pageNav(app, () => root, keys));
+    const rs = f.reasons || [];
+    body.replaceChildren(...[
+      section(app, "what", h("p", { class: "prose lead" }, f.summary), isApp && h("p", { class: "none" }, icon("info"), t("pt.appgives"))),
+      section(app, "setup", setups.map((s) => h("div", { class: "setup" }, h("h3", {}, s.title || o.name, h("span", { class: `tag ${["loaded", "disabled"].includes(s.state) ? "" : "bad"}` }, s.state_text)), settings(s.settings),
+        s.parts?.length > 0 && h("details", { class: "quietbox" }, h("summary", {}, s.parts.map((p) => p.title).slice(0, 4).join(", "), s.parts.length > 4 && " …"), s.parts.map((p) => h("div", {}, h("h4", {}, p.title), settings(p.settings)))))),
+      settings(a.settings), yaml.length > 0 && [h("h3", {}, t("pt.yaml")), h("ul", { class: "limits" }, yaml.map((y) => h("li", {}, h("code", {}, `${y.file}${y.line ? `:${y.line}` : ""}`), " ", Object.entries(y.items || {}).map(([k, n]) => `${k}: ${n}`).join(", "))))],
+      a.ports?.length > 0 && [h("h3", {}, t("pt.ports")), h("ul", { class: "limits" }, a.ports.map((p) => h("li", {}, t("pt.port", { p: String(p.host) }), p.text && `: ${p.text}`)))],
+      a.rights?.length > 0 && [h("h3", {}, t("pt.rights")), h("p", {}, a.rights.join(", "))],
+      !hasSettings && h("p", { class: "none" }, t("pt.nosettings"))),
+      !isApp && section(app, "gives", a.controls?.length > 0 && [h("h3", {}, t("pt.controls")), chunked(app, a.controls, entity, { size: 20, tag: "ul", cls: "limits" }), more(a.controls_total, a.controls)],
+        provides.length > 0 && [!a.controls?.length && h("p", {}, t("pt.reads")), h("h3", {}, t("pt.kinds")), h("p", {}, provides.map((p) => `${p.name}: ${p.count}`).join(", "))],
+        a.switched_off > 0 && h("p", { class: "none" }, t("pt.offn", { n: a.switched_off })),
+        a.devices?.length > 0 && [h("h3", {}, t("pt.devices")), chunked(app, a.devices, (d) => h("li", {}, app.link(`/config/devices/device/${encodeURIComponent(d.id)}`, {}, d.name), d.model && d.model !== d.name && [" ", h("small", {}, d.model)]), { size: 20, tag: "ul", cls: "limits" }), more(a.devices_total, a.devices)],
+        !provides.length && !a.devices?.length && h("p", { class: "none" }, t("pt.nogives"))),
+      section(app, "used", a.used_by?.length ? [users, more(a.used_total, a.used_by)] : h("p", { class: "none" }, t(isApp ? "pt.nouse_app" : "pt.nouse")),
+        a.related?.length > 0 && [h("h3", {}, t("pt.related")), h("p", {}, a.related.map((id, i) => [i > 0 && ", ", ref(app, id)])), h("p", { class: "none" }, t("pt.related_t"))]),
+      a.actions?.length > 0 && section(app, "actions", chunked(app, a.actions, (x) => h("li", {}, h("strong", {}, x.name), " ", h("code", {}, x.id), x.text && h("p", {}, x.text)), { size: 12, tag: "ul", cls: "results" })),
+      section(app, "link", h("p", { class: "facts" }, h("code", {}, a.domain || a.slug), a.version && h("span", {}, t("pt.version", { v: a.version })), a.custom && h("span", {}, t("pt.custom"))), web(a.docs)),
+      section(app, "why", rs.map((r) => reasonBlock(app, o.id, r, load)), !rs.length && [h("p", { class: "none" }, t("why.none")), reasonEditor(app, o.id, null, load)]),
+      section(app, "notes", f.notes?.length ? f.notes.map((n) => noteEditor(app, o.id, n, load)) : noteEditor(app, o.id, null, load)),
+    ].filter(Boolean));
+  };
+  const old = app.peek(o.id);
+  if (old) fill(old);
+  const load = () => app.full(o.id).then((f) => { if (!gone) app.hold(() => fill(f)); }).catch(() => { if (!gone && !old) body.replaceChildren(h("p", { class: "none" }, t("err.load"), " ", button(t("retry"), load))); });
+  load();
+  return root;
+}
+
 // ---- Einzelnes Teil
 export function object(app, o) {
+  if (o.kind === "integration" || o.kind === "app") return part(app, o);
   const { t, book } = app;
   let gone = false;
   app.onclean(() => { gone = true; });

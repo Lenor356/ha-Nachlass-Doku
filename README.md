@@ -6,7 +6,7 @@ Hausbuch liest deine Home-Assistant-Installation und schreibt daraus ein Handbuc
 **wo** es programmiert ist und **warum** es so gebaut wurde. Gedacht für dich selbst in zwei Jahren und für jeden, der dein
 Smart Home einmal übernehmen muss.
 
-> **Frühe Testversion (0.2.0).** Geprüft in Testinstallationen mit erfundenen Daten, noch nicht breit in echten Häusern.
+> **Frühe Testversion (0.3.0).** Geprüft in Testinstallationen mit erfundenen Daten, noch nicht breit in echten Häusern.
 > Mach vor der Installation ein Backup.
 
 ![Startseite](docs/images/startseite.webp)
@@ -17,6 +17,9 @@ Smart Home einmal übernehmen muss.
 - Findet Verknüpfungen, die Home Assistant selbst nicht meldet, etwa in Templates oder bei direkten Skriptaufrufen.
 - Fasst Zusammengehöriges zu Themen zusammen. Du kannst sie umbenennen und Teile verschieben.
 - Fragt dich nach Gründen und merkt sich deine Antworten und Notizen.
+- Beschreibt auf der Seite **Technik** jede Integration und jede App: was sie macht, wie sie eingerichtet ist, was sie
+  steuert und welche Automationen, Skripte und Dashboards sie benutzen. Die Angaben kommen aus Home Assistant selbst, ohne
+  Liste bekannter Integrationen. Neue erscheinen deshalb von allein.
 - Zeigt auf der Seite **Zugänge**, wo Passwörter und Anmeldungen stehen (Datei, Zeile, Integration, Konto), aber nie das
   Passwort selbst. Eigene Einträge wie „Router: Umschlag im Tresor“ lassen sich ergänzen.
 - Sucht über alles und filtert nach Art, Zustand, Fundort, „ohne Begründung“ und „mit Befund“.
@@ -68,6 +71,8 @@ schon eingerichtet hast (AI Task), lokal oder in der Cloud. Sie fasst Abläufe, 
 ## Grenzen
 - Logik außerhalb von Home Assistant bleibt unsichtbar, zum Beispiel KNX-Direktverknüpfungen, Node-RED oder Einstellungen in
   Geräten. Das Hausbuch zeigt an, wo seine Sicht endet.
+- Zu Integrationen und Apps steht nur das im Buch, was Home Assistant darüber weiß. Was eine App im Inneren tut, gehört nicht
+  dazu. Werte aus dem Anmeldeteil, die nicht erkennbar harmlos sind, erscheinen nur mit ihrem Feldnamen.
 - Komplizierte Templates erscheinen als Code statt als Satz.
 - Es nutzt interne Strukturen von Home Assistant. Nach großen Updates kann eine Anpassung nötig sein.
 - Tablets, Companion-App und Safari sind noch nicht ausgiebig getestet.

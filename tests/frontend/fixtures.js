@@ -118,9 +118,10 @@ export function makeData(big, lang) {
   ];
   const c = (source, status, detail, count) => ({ source, status, detail, count });
   const logic = Object.values(objects).filter((o) => o.kind === "automation" || o.kind === "script").length;
+  const tech = makeTech(l, objects, full, flurOn);
   return { full, entities, book: {
     schema: 1, meta: { created: "2026-12-24T04:20:09+01:00", ha_version: "2026.12.3", location: l("Haus am Weg", "House on the lane"), language: lang, complete: true, duration_ms: 3240, ai_used: true, compared_to: "2026-12-01T04:20:09+01:00", first_run: false, counts: { automation: logic, script: 0, scene: 1, helper: 1, device: big ? 470 : 38, entity: entities.length, area: 7, integration: 4, dashboard: 1, finding: findings.length, question: questions.length } },
-    chapters, objects, areas, integrations: [["zha", "Zigbee Home Automation"], ["mqtt", "MQTT"], ["modbus", "Modbus"], ["met", "Meteorologisk institutt"]].map(([domain, name], i) => ({ domain, name, entries: 1, devices: 4 * i + 2, entities: 30 * i + 9, link: `/config/integrations/integration/${domain}` })),
+    chapters, objects, areas, integrations: tech.integrations, apps: tech.apps,
     access: {
       own: [{ id: "a1", title: l("Router", "Router"), where: l("Umschlag im Tresor", "Envelope in the safe"), text: "", date: "2026-12-20T10:00:00+01:00" }],
       accounts: [{ name: "Alex", owner: true, admin: true, active: true, local_only: false }, { name: EVIL, owner: false, admin: false, active: true, local_only: true }],
@@ -132,4 +133,26 @@ export function makeData(big, lang) {
     orphans: [{ id: "o1", name_hint: l("Flur: Licht alt", "Hallway: old light"), texts: [l("Der Bewegungsmelder reagiert auch auf die Katze.", "The motion sensor also reacts to the cat.")] }],
     change_log: [{ date: "2026-12-24T04:20:09+01:00", changes }, { date: "2026-12-01T04:20:09+01:00", changes: changes.slice(0, 2) }], findings, questions, changes, coverage: [c(l("Automationen", "Automations"), "ok", "", logic), c(l("Szenen", "Scenes"), "ok", "", 1), c(l("Dashboards", "Dashboards"), "partial", l("Automatisch erzeugte Ansichten in: Energie", "Automatically generated views in: Energy"), 3), c("Node-RED", "missing", l("Hat eine eigene Logik, die hier nicht gelesen wird.", "Has its own logic that is not read here."), 0), c(l("Helfer", "Helpers"), "ok", "", 9), c(l("Räume", "Areas"), "ok", "", 7)],
     overview: { text: l("Das Haus kümmert sich um Licht, Warmwasser, Rollläden und Garten weitgehend von allein. Alles lässt sich auch von Hand schalten.", "The house mostly looks after light, hot water, blinds and garden on its own. Everything can also be switched by hand."), origin: "rule" } } };
+}
+
+/** Integrationen und Apps, eine davon mit bösem Namen und eine, die nicht läuft. */
+function makeTech(l, objects, full, flurOn) {
+  const add = (id, name, summary, about, o = {}) => {
+    const kind = id.split(":")[0];
+    objects[id] = { id, kind, name, uid: id, area: null, chapters: [], state: null, disabled: false, last_triggered: null, source: { type: kind, file: null, line: null, blueprint: null }, link: kind === "app" ? `/config/app/${id.split(":")[1]}/info` : `/config/integrations/integration/${id.split(":")[1]}`, summary, hash: "t", ...o };
+    full[id] = { ...objects[id], description: null, mode: null, config: {}, yaml: null, steps: [], texts: [], edges_out: [], edges_in: [], notes: [], reasons: [], findings: [], about };
+  };
+  const s = (label, value, name = label) => ({ name, label, value });
+  const base = { type: "hub", custom: false, version: null, docs: "https://example.com/doc", trouble: 0, setups: [], yaml: [], provides: [], switched_off: 0, controls: [], controls_total: 0, devices: [], devices_total: 0, actions: [], used_by: [], used_total: 0 };
+  add("integration:zha", "Zigbee Home Automation", l("Bindet mehrere Geräte über eine Zentrale oder ein Netz an. Arbeitet im Heimnetz. Liefert: Sensor (24), Licht (8). Verwendungen in Abläufen, Helfern und Dashboards: 2.", "Connects several devices through a hub or network. Works within the home network. Provides: Sensor (24), Light (8). Uses in routines, helpers and dashboards: 2."), { ...base, domain: "zha",
+    setups: [{ title: "Sonoff Stick", state: "loaded", state_text: l("läuft", "running"), settings: [s(l("Serieller Anschluss", "Serial port"), "/dev/ttyUSB0"), s(l("Netzwerkschlüssel", "Network key"), null), s(l("Übergangszeit", "Transition"), "0")], parts: [] }],
+    provides: [{ domain: "sensor", name: "Sensor", count: 24, operable: false }, { domain: "light", name: l("Licht", "Light"), count: 8, operable: true }], switched_off: 3, controls: ["light.flur"], controls_total: 1,
+    devices: [{ id: "d1", name: l("Deckenlampe Flur", "Hallway ceiling lamp"), model: "Muster L1", area: "flur" }, { id: "d2", name: l("Bewegungsmelder Flur", "Hallway motion sensor"), model: "Muster M2", area: "flur" }], devices_total: 2,
+    actions: [{ id: "zha.permit", name: l("Anlernen erlauben", "Permit joining"), text: l("Erlaubt neuen Geräten für kurze Zeit den Beitritt.", "Lets new devices join for a short time.") }], used_by: [flurOn, "script.sanft_dimmen"], used_total: 2 });
+  add("integration:modbus", "Modbus", l("Bindet mehrere Geräte über eine Zentrale oder ein Netz an. Arbeitet im Heimnetz.", "Connects several devices through a hub or network. Works within the home network."), { ...base, domain: "modbus", yaml: [{ file: "packages/heizung/modbus.yaml", line: 3, items: { sensors: 14, switches: 1 } }], provides: [{ domain: "sensor", name: "Sensor", count: 14, operable: false }], used_by: ["automation.zirkulation"], used_total: 1 }, { link: null });
+  add("integration:met", "Meteorologisk institutt", l("Bindet einen Dienst an. Braucht einen Dienst im Internet. Achtung, zurzeit nicht in Betrieb: 1 von 1 Einrichtungen.", "Connects a service. Needs a service on the internet. Attention, currently not running: 1 of 1 setups."), { ...base, domain: "met", type: "service", trouble: 1, setups: [{ title: l("Zuhause", "Home"), state: "setup_retry", state_text: l("nicht erreichbar, neuer Versuch folgt", "not reachable, retrying"), settings: [], parts: [] }] });
+  add("integration:unbekannt", EVIL, EVIL, { ...base, domain: "unbekannt", custom: true, version: "9.9", docs: "javascript:alert(1)", setups: [{ title: EVIL, state: "neu", state_text: "neu", settings: [s(EVIL, EVIL)], parts: [{ title: EVIL, settings: [s("a", EVIL)] }] }] });
+  add("app:mosquitto", "Mosquitto broker", l("Laut Anbieter: Ein offener MQTT-Broker. Läuft zurzeit. Startet mit dem System.", "According to the provider: An open MQTT broker. Currently running. Starts with the system."), { slug: "mosquitto", state: "loaded", version: "6.5.1", docs: "https://example.com/mq", settings: [s(l("Anmeldungen", "Logins"), null), s(l("Anonym erlauben", "Allow anonymous"), l("nein", "no"))], ports: [{ port: "1883/tcp", host: 1883, text: "MQTT" }], rights: [l("darf das System abfragen oder verwalten", "may query or manage the system")], related: ["integration:zha"], used_by: [], used_total: 0 });
+  const row = (id, extra) => ({ domain: id.split(":")[1], name: objects[id].name, entries: 1, devices: 2, entities: 9, link: objects[id].link, id, type: full[id].about.type, custom: full[id].about.custom, trouble: full[id].about.trouble, used: full[id].about.used_total, ...extra });
+  return { integrations: ["integration:zha", "integration:modbus", "integration:met", "integration:unbekannt"].map((id) => row(id)), apps: [{ id: "app:mosquitto", name: "Mosquitto broker", running: true }] };
 }

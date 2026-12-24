@@ -59,6 +59,21 @@ class Probe:
                     self.stacks.append("".join(traceback.format_stack(frame)[-4:]))
 
 
+class FakeApp:
+    """So viel vom Datensatz des Supervisors, wie Home Assistant beim Lesen anfasst."""
+
+    supervisor_api = False
+    supervisor_role = "default"
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        self.data = data
+        self.state = data["state"]
+
+    def to_dict(self) -> dict[str, Any]:
+        """Wie das echte Modell."""
+        return dict(self.data)
+
+
 async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
     """Messung starten."""
     probe = Probe()
@@ -99,6 +114,19 @@ async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
         hass.data["hb_probe_hang"] = msg["on"]
         connection.send_result(msg["id"])
 
+    @websocket_api.websocket_command(
+        {vol.Required("type"): "hb_probe/apps", vol.Required("apps"): [dict]}
+    )
+    @callback
+    def apps(hass: HomeAssistant, connection: Any, msg: dict[str, Any]) -> None:
+        """Tut so, als liefe hier Home Assistant OS mit diesen Apps."""
+        from homeassistant.components.hassio.const import DATA_ADDONS_INFO
+
+        hass.data[DATA_ADDONS_INFO] = {a["slug"]: FakeApp(a) for a in msg["apps"]}
+        hass.config.components.add("hassio")
+        connection.send_result(msg["id"])
+
+    websocket_api.async_register_command(hass, apps)
     websocket_api.async_register_command(hass, hang)
     websocket_api.async_register_command(hass, read)
     websocket_api.async_register_command(hass, prompts)

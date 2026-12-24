@@ -9,7 +9,7 @@ export const chPath = (id) => `/hausbuch/chapter/${encodeURIComponent(id)}`;
 export function nameOf(app, id) {
   return app.book?.objects[id]?.name || app.byChapter?.get(id)?.title || app.names[id] || app.hass.states?.[id]?.attributes?.friendly_name || String(id).replace(/^ext:([^:]*):/, "$1 ");
 }
-export const kindOf = (app, id) => app.book?.objects[id]?.kind || (String(id).startsWith("ext:") ? "external" : String(id).startsWith("device:") ? "device" : app.byChapter?.has(id) ? "chapter" : "entity");
+export const kindOf = (app, id) => app.book?.objects[id]?.kind || (String(id).startsWith("ext:") ? "external" : /^(integration|app):/.test(id) ? String(id).split(":")[0] : String(id).startsWith("device:") ? "device" : app.byChapter?.has(id) ? "chapter" : "entity");
 
 const look = (app, id) => { const kind = app.t(`k.${kindOf(app, id)}`); return app.t("obj.look", { kind: app.t.lang === "de" ? kind : kind.toLowerCase() }); };
 

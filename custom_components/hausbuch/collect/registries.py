@@ -18,6 +18,7 @@ from homeassistant.helpers import (
     floor_registry as fr,
     label_registry as lr,
 )
+from homeassistant.helpers.translation import async_get_translations
 from homeassistant.loader import async_get_loaded_integration
 
 from ..const import DOMAIN, HELPER_DOMAINS, LANGUAGE_AUTO
@@ -118,8 +119,34 @@ async def async_snapshot(hass: HomeAssistant, language: str | None = None) -> Sn
         except Exception:  # nicht geladen  # noqa: BLE001
             continue
         snap.integration_names[entry_domain] = integration.name
+        snap.integrations[entry_domain] = {
+            "name": integration.name,
+            # Fehlt die Angabe, setzt HA „hub“ ein. Das wäre hier geraten.
+            "type": integration.manifest.get("integration_type"),
+            "iot_class": integration.iot_class,
+            "docs": integration.documentation,
+            "builtin": integration.is_built_in,
+            "version": str(integration.version) if integration.version else None,
+        }
         if integration.integration_type == "helper":
             snap.helper_domains.add(entry_domain)
+    for entry_domain, text in ha_internals.custom_descriptions(hass).items():
+        if entry_domain in snap.integrations:
+            snap.integrations[entry_domain]["description"] = text
+    await asyncio.sleep(0)
+    for category in ("title", "config", "options", "config_subentries", "services"):
+        try:
+            snap.translations |= await async_get_translations(
+                hass, snap.language, category, set(snap.integrations)
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Beschriftungen fehlen (%s): %s", category, type(err).__name__)
+            snap.coverage.append(coverage("translations", "partial", type(err).__name__))
+    if "hassio" in snap.loaded_domains:
+        apps = part("apps", lambda: ha_internals.apps(hass))
+        if apps is not None:
+            snap.apps = apps
+            snap.coverage.append(coverage("apps", "ok", "", len(apps)))
     await asyncio.sleep(0)
 
     for domain in ("automation", "script"):
@@ -300,21 +327,27 @@ class Index:
         words |= {word for word, count in common.items() if count >= 3}
         return words
 
-    def integrations(self) -> list[dict[str, Any]]:
-        """Übersicht der eingerichteten Integrationen."""
-        entries: dict[str, int] = defaultdict(int)
+    def devices_by_domain(self) -> dict[str, set[str]]:
+        """Geräte je Integration, über Entitäten und Konfigurationseinträge."""
         devices: dict[str, set[str]] = defaultdict(set)
-        entities: dict[str, int] = defaultdict(int)
-        for entry in self.snap.entries:
-            entries[entry.domain] += 1
         for entity in self.snap.entities:
-            entities[entity.platform] += 1
             if entity.device_id:
                 devices[entity.platform].add(entity.device_id)
         for device in self.snap.devices:
             for entry_id in _config_entries(device):
                 if entry := self.config_entries.get(entry_id):
                     devices[entry.domain].add(device.id)
+        return devices
+
+    def integrations(self) -> list[dict[str, Any]]:
+        """Übersicht der eingerichteten Integrationen."""
+        entries: dict[str, int] = defaultdict(int)
+        devices = self.devices_by_domain()
+        entities: dict[str, int] = defaultdict(int)
+        for entry in self.snap.entries:
+            entries[entry.domain] += 1
+        for entity in self.snap.entities:
+            entities[entity.platform] += 1
         result = [
             {
                 "domain": domain,

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Final
 
 DOMAIN: Final = "hausbuch"
-VERSION: Final = "0.2.0"
+VERSION: Final = "0.3.0"
 SCHEMA_VERSION: Final = 1
 
 PANEL_URL: Final = "hausbuch"

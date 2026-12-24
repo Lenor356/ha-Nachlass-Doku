@@ -1,9 +1,9 @@
 // Oberflächentexte: [Deutsch, Englisch]. „Einzahl|Mehrzahl“ wird über {n} gewählt.
 export const DICT = {
   app: ["Hausbuch", "House book"],
-  "nav.home": ["Übersicht", "Overview"], "nav.rooms": ["Räume", "Rooms"], "nav.lookup": ["Nachschlagen", "Look up"],
+  "nav.home": ["Übersicht", "Overview"], "nav.rooms": ["Räume", "Rooms"], "nav.lookup": ["Entitäten", "Entities"],
   "nav.findings": ["Befunde", "Findings"], "nav.changes": ["Änderungen", "Changes"], "nav.questions": ["Offene Fragen", "Open questions"],
-  "nav.access": ["Zugänge", "Access"],
+  "nav.access": ["Zugänge", "Access"], "nav.parts": ["Technik", "Systems"],
   "ac.lead": ["Wo Passwörter und Anmeldungen zu finden sind. Die Passwörter selbst zeigt das Hausbuch nie.", "Where to find passwords and logins. The house book never shows the passwords themselves."],
   "ac.old": ["Diese Seite füllt sich beim nächsten Erfassen.", "This page fills up the next time the house is read."],
   "ac.own": ["Von dir eingetragen", "Entered by you"],
@@ -156,13 +156,27 @@ export const DICT = {
   "r.lead": ["Was in welchem Raum steckt und was dort von allein passiert.", "What is in each room and what happens there on its own."], "r.nofloor": ["Ohne Etage", "No floor"], "r.none": ["In Home Assistant sind noch keine Bereiche angelegt.", "No areas have been set up in Home Assistant yet."],
   "r.devices": ["{n} Gerät|{n} Geräte", "{n} device|{n} devices"], "r.logic": ["{n} Ablauf|{n} Abläufe", "{n} routine|{n} routines"], "r.nothing": ["Hier läuft nichts von allein.", "Nothing runs on its own here."], "r.entities": ["Alle Entitäten dieses Raums", "All entities in this room"],
 
+  // Integrationen und Apps
+  "k.integration": ["Integration", "Integration"], "k.app": ["App", "App"],
+  "s.setup": ["So eingerichtet", "How it is set up"], "s.gives": ["Was sie steuert", "What it controls"], "s.used": ["Wer sie benutzt", "What uses it"], "s.actions": ["Mögliche Aktionen", "Available actions"], "s.link": ["Wo zu finden", "Where to find it"],
+  "pt.title": ["Integrationen und Apps", "Integrations and apps"], "pt.lead": ["Womit Home Assistant verbunden ist, wie es eingerichtet wurde und was davon benutzt wird. Alles hier stammt aus den Angaben, die Home Assistant selbst dazu hat.", "What Home Assistant is connected to, how it was set up and what is being used. Everything here comes from what Home Assistant itself knows."],
+  "pt.apps": ["Apps", "Apps"], "pt.apps_t": ["Eigene Programme, die neben Home Assistant auf demselben Rechner laufen (früher Add-ons).", "Separate programs that run next to Home Assistant on the same machine (formerly add-ons)."],
+  "pt.integrations": ["Integrationen", "Integrations"], "pt.integrations_t": ["Verbindungen zu Geräten und Diensten.", "Connections to devices and services."], "pt.system": ["Grundsystem und Hilfsbausteine", "Core system and helpers"], "pt.system_t": ["Bringt Home Assistant selbst mit.", "Part of Home Assistant itself."],
+  "pt.filter": ["Name oder Stichwort", "Name or keyword"], "pt.none": ["Dazu gibt es nichts.", "Nothing matches."], "pt.trouble": ["läuft nicht", "not running"], "pt.off": ["ausgeschaltet", "turned off"], "pt.custom": ["nachinstalliert", "installed later"], "pt.unused": ["ohne Verwendung", "no use found"], "pt.stopped": ["gestoppt", "stopped"],
+  "pt.version": ["Version {v}", "Version {v}"], "pt.docs": ["Anleitung des Anbieters", "Provider documentation"], "pt.hidden": ["gespeichert, wird hier nicht gezeigt", "stored, not shown here"], "pt.nosettings": ["Home Assistant nennt hierzu keine Einstellungen.", "Home Assistant lists no settings for this."],
+  "pt.yaml": ["In YAML geschrieben", "Written in YAML"], "pt.ports": ["Erreichbar über", "Reachable via"], "pt.port": ["Port {p}", "Port {p}"], "pt.rights": ["Rechte", "Permissions"], "pt.related": ["Gehört vermutlich zu", "Probably belongs to"], "pt.related_t": ["Erkannt an gleichem Namen oder gleicher Adresse.", "Recognised by the same name or address."],
+  "pt.kinds": ["Entitäten", "Entities"], "pt.controls": ["Lässt sich bedienen", "Can be operated"], "pt.reads": ["Liefert nur Werte, zu bedienen ist hier nichts.", "Only provides values, there is nothing to operate."], "pt.nogives": ["Keine Geräte oder Entitäten.", "No devices or entities."], "pt.offn": ["{n} Entität ist abgeschaltet.|{n} Entitäten sind abgeschaltet.", "{n} entity is turned off.|{n} entities are turned off."],
+  "pt.devices": ["Geräte", "Devices"], "pt.more": ["und {n} weitere", "and {n} more"], "pt.nouse": ["In Automationen, Skripten, Szenen, Helfern und Dashboards wurde nichts gefunden. Sie kann trotzdem nötig sein, zum Beispiel für die Bedienung am Handy.", "Nothing was found in automations, scripts, scenes, helpers or dashboards. It may still be needed, for example for use on a phone."],
+  "pt.nouse_app": ["Über eine zugehörige Integration wurde keine Verwendung gefunden.", "No use was found through a matching integration."],
+  "pt.appgives": ["Was eine App im Inneren tut, kann Home Assistant nicht sehen. Es steht auf ihrer eigenen Seite.", "Home Assistant cannot see what an app does internally. That is on its own page."],
+
   // Nachschlagen
-  "l.lead": ["Alle Entitäten und Integrationen, auch die ohne eigenes Thema.", "All entities and integrations, including those without a topic."], "l.entities": ["Entitäten", "Entities"], "l.integrations": ["Integrationen", "Integrations"], "l.filter": ["Name oder Kennung", "Name or ID"], "l.area": ["Raum", "Room"], "l.all_areas": ["Alle Räume", "All rooms"],
+  "l.lead": ["Alle Entitäten, auch die ohne eigenes Thema.", "All entities, including those without a topic."], "l.entities": ["Entitäten", "Entities"], "l.integrations": ["Integrationen", "Integrations"], "l.filter": ["Name oder Kennung", "Name or ID"], "l.area": ["Raum", "Room"], "l.all_areas": ["Alle Räume", "All rooms"],
   "l.total": ["{n} Eintrag|{n} Einträge", "{n} entry|{n} entries"], "l.used": ["{n}-mal benutzt|{n}-mal benutzt", "used once|used {n} times"], "l.unused": ["nicht benutzt", "not used"], "l.none": ["Nichts gefunden. Versuche einen Teil des Namens.", "Nothing found. Try part of the name."], "l.name": ["Name", "Name"], "l.from": ["Kommt von", "Comes from"], "l.use": ["Benutzt", "Used"],
   "l.int_t": ["{d} Geräte, {e} Entitäten", "{d} devices, {e} entities"],
 
   // Suche
-  "se.title": ["Suche nach „{q}“", "Search for “{q}”"], "se.start": ["Gib oben ein, was du suchst, zum Beispiel einen Raum oder ein Gerät.", "Type what you are looking for above, for example a room or a device."], "se.none": ["Nichts gefunden. Oft hilft ein kürzeres Wort.", "Nothing found. A shorter word often helps."], "se.topics": ["Themen und Räume", "Topics and rooms"], "se.objects": ["Abläufe und Helfer", "Routines and helpers"], "se.entities": ["Entitäten", "Entities"],
+  "se.title": ["Suche nach „{q}“", "Search for “{q}”"], "se.start": ["Gib oben ein, was du suchst, zum Beispiel einen Raum oder ein Gerät.", "Type what you are looking for above, for example a room or a device."], "se.none": ["Nichts gefunden. Oft hilft ein kürzeres Wort.", "Nothing found. A shorter word often helps."], "se.topics": ["Themen und Räume", "Topics and rooms"], "se.objects": ["Abläufe, Helfer und Technik", "Routines, helpers and technology"], "se.entities": ["Entitäten", "Entities"],
 
   // Ausgabe
   "p.title": ["Drucken und sichern", "Print and save"], "p.lead": ["Für den Ordner im Schrank oder als Datei auf einem Stick. Prüfe vor dem Weitergeben, was darin steht.", "For the folder on the shelf or as a file on a stick. Check the contents before you pass it on."],

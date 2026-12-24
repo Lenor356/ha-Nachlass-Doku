@@ -6,7 +6,7 @@ Hausbuch ("house book") reads your Home Assistant installation and writes a manu
 works, **where** it is programmed and **why** it was built that way. For yourself in two years, and for anyone who has to
 take over your smart home.
 
-> **Early test version (0.2.0).** Checked in test installations with made-up data, not yet widely in real homes.
+> **Early test version (0.3.0).** Checked in test installations with made-up data, not yet widely in real homes.
 > Make a backup before installing.
 
 ![Start page](docs/images/startseite.webp)
@@ -17,6 +17,9 @@ take over your smart home.
 - Finds links Home Assistant does not report itself, for example in templates.
 - Groups related parts into topics that you can rename and rearrange.
 - Asks you for reasons and remembers your answers and notes.
+- The **Systems** page describes every integration and app: what it does, how it is set up, what it controls and which
+  automations, scripts and dashboards use it. The details come from Home Assistant itself, without a list of known
+  integrations, so new ones appear on their own.
 - The **Access** page shows where passwords and logins are kept (file, line, integration, account), never the password.
 - Search with filters for kind, status and source.
 - Rebuilds the book every month and shows what changed.

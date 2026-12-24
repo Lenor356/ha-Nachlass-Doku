@@ -165,8 +165,8 @@ function rooms(app, id) {
 // ---- Nachschlagen
 function lookup(app, area) {
   const { t, book } = app;
-  const st = (app.ui.lookup ??= { q: "", area: "", tab: "entities" });
-  if (area && st.from !== area) { st.area = area; st.from = area; st.tab = "entities"; }
+  const st = (app.ui.lookup ??= { q: "", area: "" });
+  if (area && st.from !== area) { st.area = area; st.from = area; }
   const body = h("div", {});
   const PAGE = 100;
   let turn = 0;
@@ -212,11 +212,34 @@ function lookup(app, area) {
     load(true);
     return [h("div", { class: "filters" }, h("label", {}, t("l.filter"), q), h("label", {}, t("l.area"), sel)), total, list, more];
   };
-  const integrations = () => [chunked(app, [...book.integrations].sort((a, b) => a.name.localeCompare(b.name, t.lang)), (i) => h("li", {}, app.link(i.link, {}, i.name), h("small", {}, t("l.int_t", { d: i.devices || 0, e: i.entities || 0 }))), { size: 60, tag: "ul", cls: "ints" })];
-  const tabs = ["entities", "integrations"].map((k) => h("button", { type: "button", role: "tab", "aria-selected": String(st.tab === k), onclick: () => { st.tab = k; tabs.forEach((b, i) => b.setAttribute("aria-selected", String(["entities", "integrations"][i] === k))); body.replaceChildren(...show()); } }, t(`l.${k}`)));
-  const show = () => (st.tab === "entities" ? entities() : integrations());
-  body.append(...show());
-  return h("div", {}, head(t("nav.lookup"), t("l.lead"), app.link("/hausbuch/search", { class: "btn" }, icon("filter"), t("sf.open"))), h("div", { class: "tabs", role: "tablist" }, tabs), body);
+  body.append(...entities());
+  return h("div", {}, head(t("nav.lookup"), t("l.lead"), app.link("/hausbuch/search", { class: "btn" }, icon("filter"), t("sf.open"))), body);
+}
+
+// ---- Integrationen und Apps
+function parts(app) {
+  const { t, book } = app;
+  const st = (app.ui.parts ??= { q: "" });
+  const byName = (a, b) => a.name.localeCompare(b.name, t.lang);
+  const tag = (on, key, cls = "") => on && h("span", { class: `tag ${cls}` }, t(`pt.${key}`));
+  const row = (i) => {
+    const o = book.objects[i.id];
+    return h("li", {}, o ? app.link(objPath(i.id), {}, i.name) : app.link(i.link, {}, i.name),
+      tag(i.trouble > 0, "trouble", "bad"), tag(o?.disabled, "off"), tag(i.custom, "custom"), tag(i.running === false, "stopped"), tag(i.running === undefined && i.entities > 0 && !i.used && !["system", "entity"].includes(i.type), "unused"),
+      o?.summary && h("p", {}, o.summary));
+  };
+  const body = h("div", { class: "partlist" });
+  const draw = () => {
+    const words = st.q.toLowerCase().split(/\s+/).filter(Boolean);
+    const hit = (i) => { const s = `${i.name} ${i.domain || ""} ${book.objects[i.id]?.summary || ""}`.toLowerCase(); return words.every((w) => s.includes(w)); };
+    const base = (i) => ["system", "helper", "entity"].includes(i.type);
+    const list = [...book.integrations].filter(hit).sort((a, b) => (b.trouble > 0) - (a.trouble > 0) || byName(a, b));
+    const sec = (key, items) => items.length > 0 && h("section", {}, h("h2", {}, t(`pt.${key}`), " ", h("span", { class: "cnt" }, items.length)), h("p", { class: "sub" }, t(`pt.${key}_t`)), chunked(app, items, row, { size: 40, tag: "ul", cls: "results" }));
+    const all = [sec("integrations", list.filter((i) => !base(i))), sec("apps", [...(book.apps || [])].filter(hit).sort(byName)), sec("system", list.filter(base))].filter(Boolean);
+    body.replaceChildren(...(all.length ? all : [h("p", { class: "none", role: "status" }, t("pt.none"))]));
+  };
+  draw();
+  return h("div", {}, head(t("pt.title"), t("pt.lead")), h("div", { class: "filters" }, h("label", {}, t("pt.filter"), h("input", { type: "search", value: st.q, "data-k": "pq", oninput: debounce((e) => { st.q = body.parentElement.querySelector("[data-k=pq]").value.trim(); draw(); }, 150) }))), body);
 }
 
 // ---- Befunde, Änderungen, Fragen
@@ -249,7 +272,7 @@ function questions(app) {
 
 // ---- Suche
 const FILTERS = {
-  kind: ["automation", "script", "scene", "helper"],
+  kind: ["automation", "script", "scene", "helper", "integration", "app"],
   state: ["on", "off"],
   source: ["ui", "yaml", "blueprint"],
   look: ["why", "finding", "never"],
@@ -373,4 +396,4 @@ function texts(app) {
     h("section", {}, h("h2", {}, t("own.wipe")), h("p", { class: "sub" }, t("own.wipe_lead")), button(t("own.wipe_open"), () => wipeDialog(app), "bad")));
 }
 
-export const pages = { home, rooms, lookup, access, findings, changes, questions, texts };
+export const pages = { home, rooms, parts, lookup, access, findings, changes, questions, texts };

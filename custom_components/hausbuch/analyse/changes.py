@@ -10,7 +10,9 @@ from .moved import describe
 
 _MAX_DETAILS = 12
 _MAX_VALUE = 200
-TRACKED_KINDS = frozenset({"automation", "script", "scene", "helper", "dashboard"})
+TRACKED_KINDS = frozenset(
+    {"automation", "script", "scene", "helper", "dashboard", "integration", "app"}
+)
 
 
 def baseline(objects: Mapping[str, dict[str, Any]], configs: Mapping[str, Any]) -> dict[str, Any]:

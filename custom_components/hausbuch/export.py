@@ -177,6 +177,14 @@ _LABELS = {
     "place.external": ("Außerhalb von Home Assistant", "Outside Home Assistant"),
     "open": ("In Home Assistant öffnen", "Open in Home Assistant"),
     "config": ("Konfiguration", "Configuration"),
+    "apps": ("Apps", "Apps"),
+    "setups": ("Einrichtungen", "Setups"),
+    "settings": ("Einstellungen", "Settings"),
+    "hidden": ("gespeichert, wird hier nicht gezeigt", "stored, not shown here"),
+    "yaml": ("In YAML", "In YAML"),
+    "controls": ("Steuert", "Controls"),
+    "ports": ("Anschlüsse", "Ports"),
+    "docs": ("Anleitung", "Documentation"),
     "access": ("Zugänge", "Access"),
     "access.why": (
         "Wo Zugangsdaten stehen. Die Passwörter selbst sind hier absichtlich nicht enthalten.",
@@ -482,7 +490,17 @@ class _Document:
     def _sections(self) -> list[str]:
         orphans = ["orphans"] if self.book.get("orphans") else []
         access = [] if self.names else ["access"]
-        return [*access, "rooms", "findings", *orphans, "integrations", "coverage", "details"]
+        apps = ["apps"] if self.book.get("apps") else []
+        return [
+            *access,
+            "rooms",
+            "findings",
+            *orphans,
+            "integrations",
+            *apps,
+            "coverage",
+            "details",
+        ]
 
     def _orphans(self) -> None:
         """Notizen, deren Automation umbenannt oder entfernt wurde, gehen nicht verloren."""
@@ -496,6 +514,72 @@ class _Document:
             for text in orphan["texts"]
         ]
         self.blocks.append(("list", rows))
+
+    def _parts(self, kind: str) -> None:
+        """Integrationen oder Apps. Zum Weitergeben ohne Einstellungen, Titel und Geräte."""
+        for number, object_id in enumerate(self.data.book["objects"]):
+            obj = self.data.get(object_id)
+            if obj is None or obj["kind"] != kind:
+                continue
+            shown = self._public(
+                self._clean({"name": obj["name"], "summary": obj["summary"]}, _OWN_OBJECT_TEXTS)
+            )
+            blocks: list[Block] = [("p", [shown["summary"] or "–"])]
+            if self.names is None:
+                self._part_details(self._clean(obj, _OWN_OBJECT_TEXTS), blocks)
+            self.blocks.append(("item", shown["name"], f"{kind[0]}{number}", blocks))
+
+    def _settings(self, settings: Iterable[Mapping[str, Any]]) -> list[Line]:
+        return [
+            [Strong(s["label"]), f": {self.label('hidden') if s['value'] is None else s['value']}"]
+            for s in settings
+        ]
+
+    def _part_details(self, obj: Mapping[str, Any], blocks: list[Block]) -> None:
+        about = obj["about"]
+        add = blocks.append
+        for reason in obj["reasons"]:
+            add(("p", [Strong(f"{self.label('why')}: "), reason["text"]]))
+        for note in obj["notes"]:
+            add(("p", [Strong(f"{self.label('notes')}: "), note["text"]]))
+        for setup in about.get("setups") or ():
+            add(("h", 4, f"{setup['title'] or obj['name']} ({setup['state_text']})", ""))
+            if rows := self._settings(setup["settings"]):
+                add(("list", rows))
+            for part in setup["parts"]:
+                add(("p", [Strong(part["title"])]))
+                if rows := self._settings(part["settings"]):
+                    add(("list", rows))
+        if rows := self._settings(about.get("settings") or ()):
+            add(("h", 4, self.label("settings"), ""))
+            add(("list", rows))
+        places = [y for y in about.get("yaml") or () if y["file"]]
+        if places:
+            add(("h", 4, self.label("yaml"), ""))
+            rows = [
+                [
+                    Code(f"{y['file']}:{y['line']}" if y["line"] else y["file"]),
+                    "".join(f", {name}: {self.number(n)}" for name, n in y["items"].items()),
+                ]
+                for y in places
+            ]
+            add(("list", rows))
+        if ports := about.get("ports"):
+            text = ", ".join(f"{p['host']} {p['text']}".strip() for p in ports)
+            add(("p", [Strong(f"{self.label('ports')}: "), text]))
+        if devices := about.get("devices"):
+            text = ", ".join(d["name"] for d in devices)
+            more = " …" if about["devices_total"] > len(devices) else ""
+            add(("p", [Strong(f"{self.label('devices')}: "), text + more]))
+        if controls := about.get("controls"):
+            names = {row["id"]: row["name"] for row in self.data.entities}
+            text = ", ".join(str(names.get(c) or c) for c in controls)
+            more = " …" if about["controls_total"] > len(controls) else ""
+            add(("p", [Strong(f"{self.label('controls')}: "), text + more]))
+        if about["used_by"]:
+            add(("p", [Strong(f"{self.label('used_by')}: "), *self.refs(about["used_by"])]))
+        if about.get("docs"):
+            add(("p", [Strong(f"{self.label('docs')}: "), Code(str(about["docs"]))]))
 
     def _tables(self) -> None:
         add = self.blocks.append
@@ -511,6 +595,10 @@ class _Document:
                 ],
             )
         )
+        self._parts("integration")
+        if self.book.get("apps"):
+            add(("h", 2, self.label("apps"), "apps"))
+            self._parts("app")
         add(("h", 2, self.label("coverage"), "coverage"))
         head = [self.label(k) for k in ("source", "status", "count", "detail")]
         add(

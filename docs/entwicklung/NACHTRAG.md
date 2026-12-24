@@ -32,3 +32,12 @@
 - `operation` nennt auch von Hand startbare Skripte, alle Helferarten und bei vielen Automationen eine Sammelzeile;
   `kind` zusätzlich `number|select|time|text|script`.
 - Statische Dateien: Kennung aus Prüfsumme aller Dateien unter `frontend/`.
+
+## Integrationen und Apps (0.3.0)
+- Objekte `integration:<domain>` und `app:<slug>` mit eigenem Feld `about` (nur in der Vollfassung), gebaut in
+  `analyse/parts.py`. Es gibt dort bewusst **keine Liste bekannter Integrationen**: Quellen sind Manifest, Übersetzungen
+  (`title`, `config`, `options`, `config_subentries`, `services`), Registrierungen, YAML und die Angaben des Supervisors.
+- `Book.integrations[]` zusätzlich `id, type, custom, trouble, used`; `Book.apps[]`: `{id, name, running}`.
+- Werte aus `entry.data` erscheinen nur, wenn der Dialog nach dem Feld gefragt hat **und** Feldname oder Wert erkennbar
+  harmlos ist (`_harmless`). Sonst steht `value: null`, die Oberfläche zeigt „gespeichert, wird hier nicht gezeigt“.
+- Fassung zum Weitergeben: nur Name und Kurztext.

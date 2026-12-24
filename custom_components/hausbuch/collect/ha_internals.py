@@ -220,6 +220,40 @@ def modbus_target(hub: Any, unit: Any, address: Any) -> str:
     return f"ext:modbus:{hub}/{1 if unit in (None, 0, '') else unit}/{address}"
 
 
+def apps(hass: HomeAssistant) -> list[dict[str, Any]]:
+    """Installierte Apps mit allen Angaben des Supervisors. Enthält Geheimnisse."""
+    from homeassistant.components.hassio.coordinator import get_addons_info
+
+    return [
+        {**info, "slug": info.get("slug") or slug}
+        for slug, info in (get_addons_info(hass) or {}).items()
+        if info
+    ]
+
+
+def custom_descriptions(hass: HomeAssistant) -> dict[str, str]:
+    """Kurzbeschreibungen nachinstallierter Integrationen aus dem Marketplace (früher HACS)."""
+    found: dict[str, str] = {}
+    for store in ("marketplace", "hacs"):
+        try:
+            sources = [
+                getattr(e, "runtime_data", None) for e in hass.config_entries.async_entries(store)
+            ]
+            sources.append(hass.data.get(store))
+            for source in sources:
+                pool = getattr(source, "repositories", None)
+                downloaded = getattr(pool, "list_installed", None) or getattr(
+                    pool, "list_downloaded", None
+                )
+                for repository in downloaded or ():
+                    data = repository.data
+                    if data.domain and data.description:
+                        found.setdefault(str(data.domain), str(data.description)[:500])
+        except Exception:
+            _LOGGER.debug("%s liefert keine Beschreibungen", store, exc_info=True)
+    return found
+
+
 def preferred_ai_entity(hass: HomeAssistant) -> str | None:
     """Die in HA eingestellte Entität für KI-Textaufgaben."""
     preferences = hass.data.get("ai_task_preferences")

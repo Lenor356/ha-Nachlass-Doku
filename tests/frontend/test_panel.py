@@ -197,6 +197,34 @@ def extra(page_for):
     page.locator(".tr .round").first.click()
     assert page.evaluate("window.moreInfo") == "binary_sensor.bewegung_flur"
     page.close()
+    # Integrationen und Apps: Liste, Filter, Detailseite, verborgener Wert, böse Texte
+    page = page_for("path=/parts")
+    text = page.locator("main").inner_text()
+    assert "Zigbee Home Automation" in text and "Mosquitto broker" in text and "läuft nicht" in text
+    page.locator("[data-k=pq]").fill("mosq")
+    page.wait_for_timeout(300)
+    assert "Zigbee Home" not in page.locator("main .results").inner_text()
+    page.locator("[data-k=pq]").fill("")
+    page.wait_for_timeout(300)
+    page.get_by_role("link", name="Zigbee Home Automation").click()
+    page.wait_for_timeout(400)
+    text = page.locator("main").inner_text()
+    for words in (
+        "/dev/ttyUSB0",
+        "wird hier nicht gezeigt",
+        "Anlernen erlauben",
+        "Licht bei Bewegung",
+    ):
+        assert words in text, words
+    page.evaluate("()=>window.panel.app.go('/hausbuch/object/integration:unbekannt')")
+    page.wait_for_timeout(400)
+    assert (
+        not page.evaluate("window.pwned") and not page.locator("main a[href^=javascript]").count()
+    )
+    page.evaluate("()=>window.panel.app.go('/hausbuch/object/app:mosquitto')")
+    page.wait_for_timeout(400)
+    assert "Port 1883" in page.locator("main").inner_text()
+    page.close()
     page = page_for("case=first&path=/changes")
     assert (
         "erste Erfassung" in page.locator("main").inner_text()
@@ -414,7 +442,7 @@ def run():
         page.wait_for_timeout(1500)
         assert page.evaluate("window.printed") == 1
         assert (
-            page.evaluate("window.frame.contentDocument.querySelectorAll('article').length") == 11
+            page.evaluate("window.frame.contentDocument.querySelectorAll('article').length") == 12
         )
         paper = page.evaluate("window.frame.contentDocument.body.textContent")
         assert "secrets.yaml, Zeile 3" in paper and "Umschlag im Tresor" in paper

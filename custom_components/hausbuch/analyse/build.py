@@ -22,13 +22,14 @@ from .findings import FindingBuilder
 from .graph import Graph
 from .i18n import coverage_name, t
 from .moved import question_id
+from .parts import PartBuilder
 
 _LOGGER = logging.getLogger(__name__)
 _MEMBER_PLATFORMS = frozenset({"group", "min_max"})
 _CATEGORY_SCOPE = {"automation": "automation", "script": "script", "scene": "scene"}
 _EXTERNAL_LOGIC = ("nodered", "esphome", "appdaemon")
 _REQUIRED = frozenset(
-    {"states", "entities", "devices", "automation", "script", "dashboards", "yaml"}
+    {"states", "entities", "devices", "automation", "script", "dashboards", "yaml", "apps"}
 )
 
 Progress = Callable[[str, float], None]
@@ -163,6 +164,7 @@ class Builder:
         self._entities()
         self._runtime()
         self._edges()
+        self._parts()
         self.progress("explain", 0.6)
         self._explain()
         self.progress("chapters", 0.8)
@@ -544,6 +546,45 @@ class Builder:
             obj["edges_out"] = self.graph.out.get(object_id, [])
             obj["edges_in"] = self.graph.into.get(object_id, [])
 
+    def _parts(self) -> None:
+        """Integrationen und Apps als eigene Teile des Buchs."""
+        builder = PartBuilder(
+            self.snap,
+            self.context,
+            dict(self.full),
+            self.graph.users,
+            self.index.devices_by_domain(),
+            lambda node: ha_internals.node_position(self.snap.config_dir, node),
+        )
+        jobs = [("integration", d, builder.integration, d) for d in builder.domains()]
+        jobs += [("app", str(a["slug"]), builder.app, a) for a in self.snap.apps]
+        for kind, key, make, source in jobs:
+            self._check()
+            object_id = f"{kind}:{key}"
+            try:
+                part = make(source)
+            except Exception:
+                _LOGGER.debug("%s konnte nicht beschrieben werden", object_id, exc_info=True)
+                self.errors.append(key)
+                continue
+            place = next(iter(part["about"].get("yaml") or ()), {})
+            obj = self._add(
+                object_id,
+                kind,
+                part["name"],
+                config=part["config"],
+                source=kind,
+                file=place.get("file"),
+                line=place.get("line"),
+                uid=object_id,
+                link=part["link"],
+                area="",
+                about=part["about"],
+            )
+            obj["area"] = None
+            obj["summary"] = part["summary"]
+            obj["disabled"] = part["disabled"]
+
     # ---- Texte --------------------------------------------------------------------------
 
     def _explain(self) -> None:
@@ -557,7 +598,9 @@ class Builder:
             if number % 50 == 0:
                 self._check()
                 self.progress("explain", 0.6 + 0.2 * number / total)
-            if obj["kind"] in ("device", "external") and not obj["config"]:
+            if obj["kind"] in ("integration", "app") or (
+                obj["kind"] in ("device", "external") and not obj["config"]
+            ):
                 continue
             explained = _safe(self.engine.explain_object, obj, self.names, self.language)
             if isinstance(explained, Mapping):
@@ -575,7 +618,7 @@ class Builder:
         start = [
             o
             for o, v in self.full.items()
-            if v["kind"] in (*LOGIC_KINDS, "helper", "dashboard")
+            if v["kind"] in (*LOGIC_KINDS, "helper", "dashboard", "integration", "app")
             or o.startswith(("ext:pyscript:", "ext:intent:"))
         ]
         seen = set(start)
@@ -753,10 +796,39 @@ class Builder:
         new_baseline = change_rules.baseline(
             self.full, {o: v["config"] for o, v in self.full.items()}
         )
+        old_baseline = self.memory.baseline
+        if old_baseline and not any(v["kind"] == "integration" for v in old_baseline.values()):
+            # Der alte Stand kannte sie noch nicht, neu sind sie deshalb nicht.
+            old_baseline = old_baseline | {
+                k: v for k, v in new_baseline.items() if v["kind"] in ("integration", "app")
+            }
         changes = change_rules.compare(
-            self.memory.baseline, new_baseline, complete=complete, language=self.language
+            old_baseline, new_baseline, complete=complete, language=self.language
         )
-        integrations = self.index.integrations()
+        known_rows = {row["domain"]: row for row in self.index.integrations()}
+        integrations = [
+            {
+                "domain": v["about"]["domain"],
+                "entries": 0,
+                "devices": 0,
+                "entities": 0,
+                **known_rows.get(v["about"]["domain"], {}),
+                "name": v["name"],
+                "link": v["link"],
+                "id": o,
+                "type": v["about"]["type"],
+                "custom": v["about"]["custom"],
+                "trouble": v["about"]["trouble"],
+                "used": v["about"]["used_total"],
+            }
+            for o, v in self.full.items()
+            if v["kind"] == "integration"
+        ]
+        apps = [
+            {"id": o, "name": v["name"], "running": v["about"]["state"] == "loaded"}
+            for o, v in self.full.items()
+            if v["kind"] == "app"
+        ]
         kinds = Counter(v["kind"] for v in self.full.values())
         # KNX, MQTT … laufen im Buch als „ext“, gezählt werden nur echte Teile der Anlage.
         counts = {
@@ -768,6 +840,7 @@ class Builder:
             "entity": len(self.index.known.entities),
             "area": len(self.index.areas),
             "integration": len(integrations),
+            "app": kinds["app"],
             "dashboard": kinds["dashboard"],
             "finding": sum(1 for f in findings if not f["ignored"]),
             "question": len(questions),
@@ -794,6 +867,7 @@ class Builder:
             "objects": {o: lite(v) for o, v in visible.items()},
             "areas": self._areas(visible),
             "integrations": integrations,
+            "apps": apps,
             "findings": findings,
             "questions": questions,
             "closed_questions": closed_questions(user, visible, chapters, self.language),

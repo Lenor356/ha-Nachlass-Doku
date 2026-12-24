@@ -12,7 +12,7 @@ function sheet(app, full, loaded) {
   const part = (key, ...kids) => { const k = kids.flat().filter(Boolean); return k.length ? h("section", {}, h("h3", {}, t(`s.${key}`)), k) : null; };
   return h("div", { class: "paper" },
     h("section", { class: "title" }, picture({ dark: false }), h("h1", {}, book.meta.location ? t("home.title", { name: book.meta.location }) : t("home.title0")), book.overview?.text ? prose(app, book.overview) : h("p", {}, t("home.lead")), h("p", { class: "small" }, t("cov.when", { date: t.date(book.meta.created), v: book.meta.ha_version, s: Math.max(.1, Math.round((book.meta.duration_ms || 0) / 100) / 10) }))),
-    h("section", { class: "toc" }, h("h2", {}, t("p.contents")), h("ol", {}, book.chapters.map((c) => h("li", {}, c.title)), book.access && h("li", {}, t("nav.access"))),
+    h("section", { class: "toc" }, h("h2", {}, t("p.contents")), h("ol", {}, book.chapters.map((c) => h("li", {}, c.title)), h("li", {}, t("pt.title")), book.access && h("li", {}, t("nav.access"))),
       h("dl", {}, ["rule", "owner", "ai", "ai_guess"].map((o) => [h("dt", {}, origin(app, o)), h("dd", {}, t(`origin.${o}_t`))]))),
     book.chapters.map((c) => {
       const objs = c.objects.map((id) => book.objects[id]).filter(Boolean);
@@ -23,7 +23,14 @@ function sheet(app, full, loaded) {
         part("notes", objs.flatMap((o) => (loaded.get(o.id)?.notes || []).map((n) => h("div", {}, h("b", {}, o.name), h("p", { class: "prose" }, n.text, " ", origin(app, "owner")))))),
         part("limits", c.limits?.length > 0 && h("ul", {}, c.limits.map((l) => h("li", {}, l.replace(/^(Hier endet die Sicht|The view ends here):\s*/, ""))))),
         full && objs.map((o) => { const s = source(app, o), f = loaded.get(o.id); return h("section", { class: "part" }, h("h3", {}, o.name), h("p", { class: "small" }, `${t(`k.${o.kind}`)}. ${s.label}`, s.spot.map((x) => [" ", h("code", {}, x)]), " ", h("code", {}, o.id)), o.summary && h("p", {}, o.summary), LOGIC.has(o.kind) && f?.steps?.length > 0 && steps(app, f.steps, true)); }));
-    }), keys(app));
+    }), tech(app), keys(app));
+}
+
+/** Integrationen und Apps in Kurzform. Einstellungen stehen in der Datei und auf den Seiten. */
+function tech(app) {
+  const { t, book } = app;
+  const list = (key, items) => items?.length > 0 && h("section", {}, h("h3", {}, t(`pt.${key}`)), h("ul", {}, items.map((i) => h("li", {}, h("b", {}, i.name), " ", book.objects[i.id]?.summary))));
+  return h("article", {}, h("div", { class: "ahead" }, h("h2", {}, t("pt.title"))), list("integrations", book.integrations), list("apps", book.apps));
 }
 
 /** Zugänge für den Ausdruck: wo sie stehen, nie der Wert. */

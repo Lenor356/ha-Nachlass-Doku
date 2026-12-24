@@ -16,6 +16,83 @@ _TEXTS: dict[str, tuple[str, str]] = {
     "theme.garden": ("Garten", "Garden"),
     "theme.voice": ("Sprachsteuerung", "Voice control"),
     "theme.system": ("System", "System"),
+    # Integrationen und Apps
+    "part.yes": ("ja", "yes"),
+    "part.no": ("nein", "no"),
+    "part.vendor": ("Laut Anbieter: {text}.", "According to the provider: {text}."),
+    "part.type.device": ("Bindet einzelne Geräte an.", "Connects individual devices."),
+    "part.type.hub": (
+        "Bindet mehrere Geräte über eine Zentrale oder ein Netz an.",
+        "Connects several devices through a hub or network.",
+    ),
+    "part.type.service": ("Bindet einen Dienst an.", "Connects a service."),
+    "part.type.helper": ("Hilfsbaustein von Home Assistant.", "Helper of Home Assistant."),
+    "part.type.system": ("Gehört zum Grundsystem.", "Part of the core system."),
+    "part.type.virtual": (
+        "Verweist auf eine andere Integration.",
+        "Points to another integration.",
+    ),
+    "part.type.entity": ("Grundlage für Entitäten.", "Basis for entities."),
+    "part.type.hardware": ("Beschreibt die Hardware des Rechners.", "Describes the hardware."),
+    "part.reach.local": ("Arbeitet im Heimnetz.", "Works within the home network."),
+    "part.reach.cloud": ("Braucht einen Dienst im Internet.", "Needs a service on the internet."),
+    "part.reach.calculated": (
+        "Spricht selbst mit keinem Gerät und keinem Dienst.",
+        "Does not talk to any device or service itself.",
+    ),
+    "part.reach.assumed": (
+        "Kennt den wirklichen Zustand der Geräte nicht, sondern nimmt ihn an.",
+        "Does not know the real state of the devices but assumes it.",
+    ),
+    "part.provides": ("Liefert: {items}.", "Provides: {items}."),
+    "part.provides_more": (
+        "Liefert: {items} und {count} weitere Arten.",
+        "Provides: {items} and {count} more kinds.",
+    ),
+    "part.used": (
+        "Verwendungen in Abläufen, Helfern und Dashboards: {count}.",
+        "Uses in routines, helpers and dashboards: {count}.",
+    ),
+    "part.unused": (
+        "In Abläufen und Dashboards wurde keine Verwendung gefunden.",
+        "No use was found in routines or dashboards.",
+    ),
+    "part.trouble": (
+        "Achtung, zurzeit nicht in Betrieb: {count} von {total} Einrichtungen.",
+        "Attention, currently not running: {count} of {total} setups.",
+    ),
+    "part.nothing": (
+        "Home Assistant macht zu dieser Integration keine weiteren Angaben.",
+        "Home Assistant provides no further details about this integration.",
+    ),
+    "part.state.loaded": ("läuft", "running"),
+    "part.state.setup_error": ("Fehler beim Start", "failed to start"),
+    "part.state.setup_retry": ("nicht erreichbar, neuer Versuch folgt", "not reachable, retrying"),
+    "part.state.not_loaded": ("nicht geladen", "not loaded"),
+    "part.state.migration_error": ("Fehler beim Umstellen", "migration failed"),
+    "part.state.failed_unload": ("Fehler beim Beenden", "failed to unload"),
+    "part.state.disabled": ("ausgeschaltet", "turned off"),
+    "part.state.setup_in_progress": ("startet gerade", "starting"),
+    "part.state.unload_in_progress": ("wird beendet", "stopping"),
+    "part.app.on": ("Läuft zurzeit.", "Currently running."),
+    "part.app.off": ("Läuft zurzeit nicht.", "Currently not running."),
+    "part.app.boot_auto": ("Startet mit dem System.", "Starts with the system."),
+    "part.app.boot_manual": ("Wird von Hand gestartet.", "Started by hand."),
+    "part.app.page": ("Hat eine eigene Seite.", "Has its own page."),
+    "part.app.related": ("Gehört vermutlich zu: {names}.", "Probably belongs to: {names}."),
+    "part.right.homeassistant_api": ("darf Home Assistant steuern", "may control Home Assistant"),
+    "part.right.hassio_api": (
+        "darf das System abfragen oder verwalten",
+        "may query or manage the system",
+    ),
+    "part.right.docker_api": ("Zugriff auf andere Container", "access to other containers"),
+    "part.right.full_access": ("voller Zugriff auf den Rechner", "full access to the machine"),
+    "part.right.host_network": ("direkt im Heimnetz", "directly on the home network"),
+    "part.right.usb": ("USB-Geräte", "USB devices"),
+    "part.right.uart": ("serielle Schnittstellen", "serial ports"),
+    "part.right.gpio": ("GPIO-Anschlüsse", "GPIO pins"),
+    "part.right.video": ("Videogeräte", "video devices"),
+    "part.right.audio": ("Tonausgabe", "audio"),
     # Bedienung
     "op.dashboard": (
         "Im Dashboard „{dashboard}“, Ansicht „{view}“: {names}",
@@ -288,6 +365,8 @@ COVERAGE_NAMES: dict[str, tuple[str, str]] = {
     "secrets": ("Geheimnisse", "Secrets"),
     "pyscript": ("pyscript", "pyscript"),
     "analysis": ("Auswertung", "Analysis"),
+    "apps": ("Apps", "Apps"),
+    "translations": ("Beschriftungen", "Translations"),
 }
 
 

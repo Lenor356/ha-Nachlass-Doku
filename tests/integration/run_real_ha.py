@@ -22,6 +22,19 @@ from typing import Any
 import aiohttp
 from make_config import HIDDEN, make
 
+HIDDEN_WORD = "Wort-das-keiner-sieht-81"
+APP = {
+    "slug": "x1_zaubertopf",
+    "name": "Zaubertopf",
+    "description": "Kocht von allein",
+    "version": "1.0",
+    "state": "started",
+    "boot": "auto",
+    "options": {"stufe": "hoch", "zugang": {"benutzer": "a", "passwort": HIDDEN_WORD}},
+    "schema": [],
+    "translations": {"de": {"configuration": {"stufe": {"name": "Kochstufe"}}}},
+}
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -163,6 +176,24 @@ async def furnish(client: Client) -> None:
         "POST", path, name="Zu warm", entity_id="sensor.vorlage_3", hysteresis=0, upper=25
     )
     assert done["type"] == "create_entry", done
+    flow = await client.rest("POST", "/api/config/config_entries/flow", handler="hb_neuland")
+    path = f"/api/config/config_entries/flow/{flow['flow_id']}"
+    done = await client.rest("POST", path, host="neuland.local", geheimwort=HIDDEN_WORD, etage=2)
+    assert done["type"] == "create_entry", done
+    await client.rest(
+        "POST",
+        "/api/config/automation/config/neuland",
+        alias="Neuland am Morgen",
+        triggers=[{"trigger": "time", "at": "06:00:00"}],
+        actions=[
+            {"action": "hb_neuland.springen"},
+            {
+                "action": "switch.turn_on",
+                "target": {"entity_id": "switch.neuland_zentrale_neuland_pumpe"},
+            },
+        ],
+    )
+    await client.call("hb_probe/apps", apps=[APP])
     await client.call(
         "config/entity_registry/update",
         entity_id="automation.pumpe_on",
@@ -170,9 +201,37 @@ async def furnish(client: Client) -> None:
     )
 
 
+async def check_parts(client: Client, book: dict[str, Any]) -> None:
+    """Unbekannte Integration und App stehen vollständig im Buch, ohne Geheimnisse."""
+    part = await client.call("hausbuch/object", object_id="integration:hb_neuland")
+    about = part["about"]
+    settings = {s["label"]: s["value"] for s in about["setups"][0]["settings"]}
+    assert settings == {
+        "Abfrage alle (Sekunden)": "45",
+        "Adresse der Zentrale": "neuland.local",
+        "Zugangswort": None,
+        "Etage": "2",
+    }, settings
+    assert about["custom"] and about["version"] == "4.2.0", about
+    assert about["controls"] and len(about["devices"]) == 1, about
+    assert about["used_by"] == ["automation.neuland_am_morgen"], about["used_by"]
+    assert about["actions"][0]["text"] == "Lässt die Zentrale springen.", about["actions"]
+    assert "Bindet mehrere Geräte" in part["summary"], part["summary"]
+    app = await client.call("hausbuch/object", object_id="app:x1_zaubertopf")
+    values = {s["label"]: s["value"] for s in app["about"]["settings"]}
+    assert values == {"Kochstufe": "hoch", "zugang": None}, values
+    assert "Kocht von allein" in app["summary"], app["summary"]
+    assert book["apps"] == [{"id": "app:x1_zaubertopf", "name": "Zaubertopf", "running": True}]
+    check_secrets(json.dumps([part, app], ensure_ascii=False), "parts")
+    for item in book["integrations"]:
+        shown = await client.call("hausbuch/object", object_id=item["id"])
+        assert shown["summary"] and shown["about"], item
+        check_secrets(json.dumps(shown, ensure_ascii=False), item["id"])
+
+
 def check_secrets(text: str, where: str) -> None:
     """Kein erfundenes Geheimnis darf auftauchen."""
-    for value in HIDDEN:
+    for value in (*HIDDEN, HIDDEN_WORD):
         assert value not in text, f"{value!r} steht in {where}"
 
 
@@ -215,6 +274,7 @@ async def scenario(folder: Path, port: int) -> dict[str, Any]:
             report["coverage"] = book["coverage"]
             check_secrets(json.dumps(book, ensure_ascii=False), "book")
             check_book(book)
+            await check_parts(client, book)
 
             bell = "automation.klingel_von_aussen"
             obj = await client.call("hausbuch/object", object_id=bell)
@@ -556,7 +616,8 @@ def main() -> None:
     target = folder / "custom_components"
     ignore = shutil.ignore_patterns("__pycache__")
     shutil.copytree(ROOT / "custom_components" / "hausbuch", target / "hausbuch", ignore=ignore)
-    shutil.copytree(Path(__file__).parent / "hb_probe", target / "hb_probe", ignore=ignore)
+    for name in ("hb_probe", "hb_neuland"):
+        shutil.copytree(Path(__file__).parent / name, target / name, ignore=ignore)
     log = folder.parent / "ha.log"
     with log.open("w") as output:
         process = subprocess.Popen(

@@ -141,6 +141,9 @@ class Snapshot:
     storage: dict[str, Any] = field(default_factory=dict)
     pyscript: dict[str, str] = field(default_factory=dict)
     accounts: list[dict[str, Any]] = field(default_factory=list)
+    integrations: dict[str, dict[str, Any]] = field(default_factory=dict)
+    translations: dict[str, str] = field(default_factory=dict)
+    apps: list[dict[str, Any]] = field(default_factory=list)
 
 
 def short_hash(value: Any) -> str:

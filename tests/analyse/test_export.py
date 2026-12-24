@@ -191,3 +191,44 @@ def test_access_places_only_in_the_owners_file() -> None:
         public = export_book(book, file_format, "public", NAMES, "x")["content"]
         for value in ("Umschlag", "mqtt", "secrets.yaml", "Broker", "Alex"):
             assert value not in public
+
+
+def test_setup_of_integrations_only_in_the_owners_file() -> None:
+    book = data()
+    about = {
+        "setups": [
+            {
+                "title": "Haus von Alex",
+                "state": "loaded",
+                "state_text": "läuft",
+                "settings": [
+                    {"name": "host", "label": "Adresse", "value": "wolke.local"},
+                    {"name": "pw", "label": "Zugangswort", "value": None},
+                ],
+                "parts": [],
+            }
+        ],
+        "yaml": [{"file": "a.yaml", "line": 3, "items": {"sensor": 2}}],
+        "devices": [{"id": "1", "name": "Pumpe im Bad", "model": "", "area": None}],
+        "devices_total": 1,
+        "controls": ["switch.pumpe"],
+        "controls_total": 1,
+        "used_by": ["script.b"],
+        "docs": "https://example.com/doc",
+    }
+    part = obj("integration:xy", "Xy", summary="Bindet Wolken an.", about=about)
+    part["kind"] = "integration"
+    app = obj("app:z", "Zett", summary="Läuft.", about={"settings": [], "used_by": []})
+    app["kind"] = "app"
+    for item in (part, app):
+        book.put(item)
+        book.book["objects"][item["id"]] = lite(item)
+    book.book["apps"] = [{"id": "app:z", "name": "Zett", "running": True}]
+    for file_format in ("html", "markdown"):
+        owner = export_book(book, file_format, "owner", NAMES, "x")["content"]
+        for value in ("Haus von Alex", "wolke.local", "wird hier nicht gezeigt", "Pumpe im Bad"):
+            assert value in owner, value
+        public = export_book(book, file_format, "public", NAMES, "x")["content"]
+        assert "Bindet Wolken an." in public and "Zett" in public
+        for value in ("Alex", "wolke", "Pumpe", "switch.pumpe"):
+            assert value not in public, value
