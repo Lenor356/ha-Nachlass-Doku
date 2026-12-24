@@ -256,6 +256,25 @@ def reopen_question(user: dict[str, Any], question_id: str) -> Edit:
     return edit
 
 
+def save_access(user: dict[str, Any], key: str | None, entry: Mapping[str, str] | None) -> Edit:
+    """Eigenen Eintrag auf der Seite „Zugänge“ anlegen, ändern oder, ohne Inhalt, löschen."""
+    items = user.setdefault("access", {})
+    if key is not None and key not in items:
+        raise NotFound(key)
+    key = key or f"a{uuid.uuid4().hex[:12]}"
+
+    def edit(data: BookData) -> str:
+        if entry is None:
+            items.pop(key, None)
+        else:
+            items[key] = {**entry, "date": dt_util.now().isoformat()}
+        data.book.setdefault("access", {})["own"] = build.own_access(user)
+        data.refresh()
+        return key
+
+    return edit
+
+
 def delete_user_data(user: dict[str, Any]) -> Edit:
     """Alles vergessen, was der Nutzer geschrieben hat. Kapitel baut der nächste Lauf neu."""
 
@@ -272,6 +291,7 @@ def delete_user_data(user: dict[str, Any]) -> Edit:
             finding["ignored"] = False
         book["meta"]["counts"]["finding"] = len(book["findings"])
         book["orphans"] = []
+        book.setdefault("access", {})["own"] = []
         book["closed_questions"] = []
         data.refresh()
 

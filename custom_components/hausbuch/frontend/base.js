@@ -29,6 +29,7 @@ export const asset = (name) => new URL(`./assets/${name}${Q}`, import.meta.url).
 
 // Eigene Strichzeichnungen, 24er Raster
 const ICONS = {
+  copy: "M9 9h11v11H9zM5 15H4V4h11v1", filter: "M4 6h16M7 12h10M10 18h4",
   menu: "M4 7h16M4 12h16M4 17h16", search: "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5 20 20",
   dots: "M12 5.5v.01M12 12v.01M12 18.5v.01", close: "M6 6l12 12M18 6 6 18", check: "M5 12.5l4.5 4.5L19 7.5",
   pen: "M4 20l1-4L16 5l3 3L8 19l-4 1zM14 7l3 3", refresh: "M19 12a7 7 0 1 1-2.2-5.1M19 4v4h-4",

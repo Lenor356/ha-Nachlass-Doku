@@ -10,7 +10,7 @@ import logging
 import re
 from typing import Any
 
-from ..collect import ha_internals, logic
+from ..collect import access, ha_internals, logic
 from ..collect.dashboards import read_dashboard, uses_strategy
 from ..collect.redact import Pseudonymizer, RedactionContext, SecretIndex, redact, scrub_text
 from ..collect.refs import config_refs, knx_addresses, logic_refs, pyscript_functions
@@ -802,6 +802,7 @@ class Builder:
             "coverage": items,
             "orphans": moved.orphans(user, (v["uid"] for v in self.full.values())),
             "overview": None,
+            "access": self._access(user),
         }
         if self.engine is not None:
             book["overview"] = _safe(self.engine.explain_house, book, self.language)
@@ -816,6 +817,19 @@ class Builder:
             moves,
             rules.moved,
         )
+
+    def _access(self, user: Mapping[str, Any]) -> dict[str, Any]:
+        """Wo Zugänge zu finden sind. Werte kommen hier nie vor."""
+        spots = _safe(access.scan_files, self.snap.config_dir) or {"secrets": [], "plain": []}
+        services = _safe(
+            access.read_entries, self.snap.entries, self.snap.integration_names, self.context
+        )
+        return {
+            **spots,
+            "services": services or [],
+            "accounts": self.snap.accounts,
+            "own": own_access(user),
+        }
 
     def _entity_index(self) -> list[dict[str, Any]]:
         rows = []
@@ -889,6 +903,12 @@ def make_reason(
         "stale": stale,
         "date": date,
     }
+
+
+def own_access(user: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Vom Nutzer eingetragene Zugänge, nach Namen sortiert."""
+    items = [{"id": key, **item} for key, item in (user.get("access") or {}).items()]
+    return sorted(items, key=lambda i: str(i["title"]).casefold())
 
 
 def closed_questions(

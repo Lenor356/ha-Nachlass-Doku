@@ -105,6 +105,33 @@ def extra(page_for):
     )
     page.close()
 
+    # Zugänge: Fundorte anzeigen, eigenen Eintrag anlegen und löschen
+    page = page_for("path=/access")
+    body = page.locator("main").inner_text()
+    assert "secrets.yaml, Zeile 3" in body and "configuration.yaml, Zeile 41" in body
+    assert "esphome/bad.yaml, Zeile 12" in body and not page.evaluate("window.pwned")
+    page.get_by_role("button", name="Passwort-Manager").click()
+    page.locator("dialog input").nth(1).fill("Zettel im Safe")
+    page.locator("dialog .btn.main").click()
+    page.wait_for_timeout(400)
+    assert "Zettel im Safe" in page.locator("main").inner_text()
+    page.get_by_role("button", name="Löschen", exact=True).first.click()
+    page.get_by_role("button", name="Wirklich löschen").first.click()
+    page.wait_for_timeout(400)
+    assert page.evaluate("book.access.own.length") == 1
+    page.close()
+
+    # Suche: Filter allein und zusammen mit einem Wort
+    page = page_for("case=big&path=/search")
+    page.locator("[data-k=sf-kind]").select_option("script")
+    page.wait_for_timeout(100)
+    total = page.evaluate("Object.values(book.objects).filter((o) => o.kind === 'script').length")
+    assert page.locator("section .cnt").first.inner_text() == str(total)
+    page.locator("[data-k=sf-look]").select_option("finding")
+    page.get_by_role("button", name="Filter zurücksetzen").click()
+    assert page.locator("section .cnt").count() == 0
+    page.close()
+
     # Zurückgestellte Frage, verwaister Text, alles löschen
     page = page_for("path=/questions")
     page.locator(".quietbox summary").click()
@@ -387,8 +414,10 @@ def run():
         page.wait_for_timeout(1500)
         assert page.evaluate("window.printed") == 1
         assert (
-            page.evaluate("window.frame.contentDocument.querySelectorAll('article').length") == 10
+            page.evaluate("window.frame.contentDocument.querySelectorAll('article').length") == 11
         )
+        paper = page.evaluate("window.frame.contentDocument.body.textContent")
+        assert "secrets.yaml, Zeile 3" in paper and "Umschlag im Tresor" in paper
         html = page.evaluate("window.frame.contentDocument.documentElement.outerHTML")
         page.close()
 
@@ -407,6 +436,8 @@ def run():
                 "/print",
                 "/texts",
                 "/questions",
+                "/access",
+                "/search/licht",
             ):
                 page = page_for(f"path={view}{dark}")
                 bad = page.evaluate(CONTRAST)

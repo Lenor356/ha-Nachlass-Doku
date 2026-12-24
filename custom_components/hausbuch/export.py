@@ -177,6 +177,17 @@ _LABELS = {
     "place.external": ("Außerhalb von Home Assistant", "Outside Home Assistant"),
     "open": ("In Home Assistant öffnen", "Open in Home Assistant"),
     "config": ("Konfiguration", "Configuration"),
+    "access": ("Zugänge", "Access"),
+    "access.why": (
+        "Wo Zugangsdaten stehen. Die Passwörter selbst sind hier absichtlich nicht enthalten.",
+        "Where credentials are kept. The passwords themselves are deliberately not included.",
+    ),
+    "access.own": ("Vom Besitzer eingetragen", "Entered by the owner"),
+    "access.accounts": ("Konten in Home Assistant", "Home Assistant accounts"),
+    "access.admin": ("Administrator", "administrator"),
+    "access.services": ("Dienste und Geräte mit Anmeldung", "Services and devices with a login"),
+    "access.secrets": ("In secrets.yaml", "In secrets.yaml"),
+    "access.plain": ("Im Klartext in der Konfiguration", "In plain text in the configuration"),
     "orphans": ("Notizen ohne Zuordnung", "Notes without a match"),
     "orphans.why": (
         "Diese Notizen gehören zu etwas, das es unter diesem Namen nicht mehr gibt.",
@@ -226,7 +237,7 @@ def room_names(data: BookData) -> dict[str, list[str]]:
 
 
 # Texte, die der Nutzer selbst geschrieben hat oder die solche Texte enthalten.
-_OWN_BOOK_TEXTS = ("chapters", "overview", "findings", "areas", "orphans")
+_OWN_BOOK_TEXTS = ("chapters", "overview", "findings", "areas", "orphans", "access")
 _OWN_OBJECT_TEXTS = ("description", "notes", "reasons", "texts", "summary", "name")
 
 
@@ -340,6 +351,8 @@ class _Document:
         )
         for number, chapter in enumerate(self.book["chapters"]):
             self._chapter(number, chapter)
+        if self.names is None:
+            self._access()
         self._rooms()
         self._findings()
         self._orphans()
@@ -384,6 +397,59 @@ class _Document:
             add(("h", 3, self.label("limits"), ""))
             add(("list", [[text] for text in limits]))
 
+    def _access(self) -> None:
+        """Fundorte der Zugänge. Nur in der eigenen Fassung, nie in der zum Weitergeben."""
+        add = self.blocks.append
+        access = self.book.get("access") or {}
+        add(("h", 2, self.label("access"), "access"))
+        add(("p", [self.label("access.why")]))
+
+        def spot(item: Mapping[str, Any]) -> str:
+            return f"{item['file']}, {self.label('line', item['line'])}"
+
+        parts: list[tuple[str, list[Line]]] = [
+            (
+                "access.own",
+                [
+                    [Strong(i["title"]), f": {' – '.join(x for x in (i['where'], i['text']) if x)}"]
+                    for i in access.get("own") or ()
+                ],
+            ),
+            (
+                "access.accounts",
+                [
+                    [Strong(a["name"]), f" ({self.label('access.admin')})" if a["admin"] else ""]
+                    for a in access.get("accounts") or ()
+                    if a["active"]
+                ],
+            ),
+            (
+                "access.services",
+                [
+                    [
+                        Strong(s["name"]),
+                        ": " + ", ".join(x for x in (s["title"], s["account"], s["host"]) if x),
+                    ]
+                    for s in access.get("services") or ()
+                ],
+            ),
+            (
+                "access.secrets",
+                [[Strong(s["name"]), f": {spot(s)}"] for s in access.get("secrets") or ()],
+            ),
+            (
+                "access.plain",
+                [
+                    [Strong(p["name"] or p["section"] or "–"), f": {spot(p)}"]
+                    for p in access.get("plain") or ()
+                ],
+            ),
+        ]
+        for key, rows in parts:
+            if rows:
+                add(("h", 3, self.label(key), ""))
+                add(("list", rows))
+
     def _rooms(self) -> None:
         self.blocks.append(("h", 2, self.label("rooms"), "rooms"))
         rows = [
@@ -415,7 +481,8 @@ class _Document:
 
     def _sections(self) -> list[str]:
         orphans = ["orphans"] if self.book.get("orphans") else []
-        return ["rooms", "findings", *orphans, "integrations", "coverage", "details"]
+        access = [] if self.names else ["access"]
+        return [*access, "rooms", "findings", *orphans, "integrations", "coverage", "details"]
 
     def _orphans(self) -> None:
         """Notizen, deren Automation umbenannt oder entfernt wurde, gehen nicht verloren."""

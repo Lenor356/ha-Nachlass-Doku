@@ -6,7 +6,7 @@ Hausbuch liest deine Home-Assistant-Installation und schreibt daraus ein Handbuc
 **wo** es programmiert ist und **warum** es so gebaut wurde. Gedacht für dich selbst in zwei Jahren und für jeden, der dein
 Smart Home einmal übernehmen muss.
 
-> **Frühe Testversion (0.1.0).** Geprüft in Testinstallationen mit erfundenen Daten, noch nicht breit in echten Häusern.
+> **Frühe Testversion (0.2.0).** Geprüft in Testinstallationen mit erfundenen Daten, noch nicht breit in echten Häusern.
 > Mach vor der Installation ein Backup.
 
 ![Startseite](docs/images/startseite.webp)
@@ -17,6 +17,9 @@ Smart Home einmal übernehmen muss.
 - Findet Verknüpfungen, die Home Assistant selbst nicht meldet, etwa in Templates oder bei direkten Skriptaufrufen.
 - Fasst Zusammengehöriges zu Themen zusammen. Du kannst sie umbenennen und Teile verschieben.
 - Fragt dich nach Gründen und merkt sich deine Antworten und Notizen.
+- Zeigt auf der Seite **Zugänge**, wo Passwörter und Anmeldungen stehen (Datei, Zeile, Integration, Konto), aber nie das
+  Passwort selbst. Eigene Einträge wie „Router: Umschlag im Tresor“ lassen sich ergänzen.
+- Sucht über alles und filtert nach Art, Zustand, Fundort, „ohne Begründung“ und „mit Befund“.
 - Meldet Auffälligkeiten wie fehlende Entitäten oder lange Wartezeiten, die einen Neustart nicht überstehen.
 - Erstellt das Buch jeden Monat neu und zeigt, was sich geändert hat.
 - Druckansicht (PDF über den Browser), Markdown und eine HTML-Datei, die ohne Home Assistant funktioniert.
@@ -47,6 +50,8 @@ Sichtbar ist das Hausbuch nur für Administratoren.
 - **Geheimnisse werden beim Einlesen entfernt**: Werte aus `secrets.yaml`, Passwortfelder, Tokens, Webhook-Kennungen und
   bekannte Muster in Texten. Das ist gründlich, aber keine Garantie. Ein von Hand eingetipptes Passwort, das wie ein
   Alltagswort aussieht, kann stehen bleiben.
+- **Die eigene Export- und Druckfassung nennt die Fundorte der Zugänge**, die Fassung zum Weitergeben nicht. Eigene Notizen
+  und Einträge speichert das Hausbuch im Klartext: Schreib dort keine Passwörter hinein.
 - **Vor dem Weitergeben gegenlesen.** Die Fassung zum Weitergeben ersetzt Personen, Räume und Netzwerkadressen, die Home
   Assistant kennt. Gerätenamen und deine eigenen Texte bleiben lesbar.
 - Ohne eingeschaltete KI verlässt nichts dein Haus.

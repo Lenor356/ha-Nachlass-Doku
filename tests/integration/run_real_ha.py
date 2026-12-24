@@ -563,6 +563,7 @@ def main() -> None:
             [sys.executable, "-m", "homeassistant", "-c", str(folder)],
             stdout=output,
             stderr=subprocess.STDOUT,
+            cwd=folder,  # sonst gilt custom_components aus dem Startordner
         )
         try:
             report = asyncio.run(scenario(folder, options.port))

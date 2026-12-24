@@ -121,6 +121,13 @@ export function makeData(big, lang) {
   return { full, entities, book: {
     schema: 1, meta: { created: "2026-12-24T04:20:09+01:00", ha_version: "2026.12.3", location: l("Haus am Weg", "House on the lane"), language: lang, complete: true, duration_ms: 3240, ai_used: true, compared_to: "2026-12-01T04:20:09+01:00", first_run: false, counts: { automation: logic, script: 0, scene: 1, helper: 1, device: big ? 470 : 38, entity: entities.length, area: 7, integration: 4, dashboard: 1, finding: findings.length, question: questions.length } },
     chapters, objects, areas, integrations: [["zha", "Zigbee Home Automation"], ["mqtt", "MQTT"], ["modbus", "Modbus"], ["met", "Meteorologisk institutt"]].map(([domain, name], i) => ({ domain, name, entries: 1, devices: 4 * i + 2, entities: 30 * i + 9, link: `/config/integrations/integration/${domain}` })),
+    access: {
+      own: [{ id: "a1", title: l("Router", "Router"), where: l("Umschlag im Tresor", "Envelope in the safe"), text: "", date: "2026-12-20T10:00:00+01:00" }],
+      accounts: [{ name: "Alex", owner: true, admin: true, active: true, local_only: false }, { name: EVIL, owner: false, admin: false, active: true, local_only: true }],
+      services: [{ domain: "mqtt", name: "MQTT", title: "Broker", account: "haus", host: "192.0.2.10", fields: ["password"], link: "/config/integrations/integration/mqtt" }],
+      secrets: [{ name: "wlan_passwort", file: "secrets.yaml", line: 3, used: [{ file: "esphome/bad.yaml", line: 12 }] }, { name: "alt", file: "secrets.yaml", line: 9, used: [] }],
+      plain: [{ name: "password", kind: "field", file: "configuration.yaml", line: 41, section: "sensor" }, { name: "", kind: "comment", file: "packages/garten.yaml", line: 2, section: "" }],
+    },
     closed_questions: [{ id: "qc1", object: "scene.abend", text: l("Warum gibt es „Abendlicht“?", "Why does “Evening light” exist?"), kind: "reason", guess: null, answer: "unknown" }],
     orphans: [{ id: "o1", name_hint: l("Flur: Licht alt", "Hallway: old light"), texts: [l("Der Bewegungsmelder reagiert auch auf die Katze.", "The motion sensor also reacts to the cat.")] }],
     change_log: [{ date: "2026-12-24T04:20:09+01:00", changes }, { date: "2026-12-01T04:20:09+01:00", changes: changes.slice(0, 2) }], findings, questions, changes, coverage: [c(l("Automationen", "Automations"), "ok", "", logic), c(l("Szenen", "Scenes"), "ok", "", 1), c(l("Dashboards", "Dashboards"), "partial", l("Automatisch erzeugte Ansichten in: Energie", "Automatically generated views in: Energy"), 3), c("Node-RED", "missing", l("Hat eine eigene Logik, die hier nicht gelesen wird.", "Has its own logic that is not read here."), 0), c(l("Helfer", "Helpers"), "ok", "", 9), c(l("Räume", "Areas"), "ok", "", 7)],

@@ -19,7 +19,13 @@ from custom_components.hausbuch.analyse.build import Cancelled, build_questions,
 from custom_components.hausbuch.analyse.changes import baseline, compare
 from custom_components.hausbuch.analyse.graph import Graph
 from custom_components.hausbuch.runner import Runner
-from custom_components.hausbuch.store import BookData, HausbuchStore, SaveError, empty_user
+from custom_components.hausbuch.store import (
+    BookData,
+    HausbuchStore,
+    SaveError,
+    clean_user,
+    empty_user,
+)
 from homeassistant.core import CoreState
 
 CONFIG = {"alias": "Alt", "triggers": [{"trigger": "sun"}], "actions": [{"delay": 1}]}
@@ -354,3 +360,16 @@ def test_status_has_the_agreed_fields(tmp_path: Path) -> None:
     status = asyncio.run(scenario())
     assert {"language", "revision", "next_run", "save_failed", "ai"} <= status.keys()
     assert {"level", "monthly"} <= status["ai"].keys()
+
+
+def test_own_access_entries_survive_and_can_be_deleted() -> None:
+    user = clean_user({"access": {"alt": {"title": "Router", "where": 5}, "kaputt": "x"}})
+    assert list(user["access"]) == ["alt"] and user["access"]["alt"]["where"] == "5"
+    data = SimpleNamespace(book={}, refresh=lambda: None)
+    entry = {"title": "Safe", "where": "Umschlag", "text": ""}
+    key = edits.save_access(user, None, entry)(data)
+    edits.save_access(user, key, {**entry, "where": "Tresor"})(data)
+    assert [i["title"] for i in data.book["access"]["own"]] == ["Router", "Safe"]
+    assert data.book["access"]["own"][1]["where"] == "Tresor"
+    edits.save_access(user, key, None)(data)
+    assert list(user["access"]) == ["alt"]

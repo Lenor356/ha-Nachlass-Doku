@@ -88,6 +88,12 @@ async function callWS(m) {
       return { chapter_id: c.id };
     },
     "finding/ignore": () => { book.findings.find((f) => f.id === m.finding_id).ignored = m.ignored; return { ok: true }; },
+    "access/save": () => {
+      const own = book.access.own.filter((x) => x.id !== m.access_id);
+      if (m.title) own.push({ id: m.access_id || `a${own.length + 9}`, title: m.title, where: m.where, text: m.text, date: "" });
+      book.access.own = own;
+      return { ok: true };
+    },
     ai_estimate: () => ({ calls: 42, chars: 180000, tokens_estimate: 61000 }),
     export: () => ({ filename: "hausbuch.md", mime: "text/markdown", content: "# Hausbuch" }),
   }[act]();

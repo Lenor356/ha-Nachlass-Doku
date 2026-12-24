@@ -339,6 +339,27 @@ async def ws_drop_orphan(
     connection.send_result(msg["id"], {"ok": True})
 
 
+@_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/access/save",
+        vol.Optional("access_id"): vol.Any(_ID, None),
+        vol.Required("title"): _SHORT,
+        vol.Optional("where", default=""): vol.All(str, vol.Length(max=500)),
+        vol.Optional("text", default=""): vol.All(str, vol.Length(max=2000)),
+    }
+)
+async def ws_access(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any], runner: Runner
+) -> None:
+    """Eigenen Zugang eintragen. Ein leerer Titel löscht den Eintrag."""
+    entry = {name: msg[name].strip() for name in ("title", "where", "text")}
+    edit = edits.save_access(
+        runner.store.user, msg.get("access_id"), entry if entry["title"] else None
+    )
+    await runner.async_edit(edit)
+    connection.send_result(msg["id"], {"ok": True})
+
+
 @_command({vol.Required("type"): f"{DOMAIN}/ai_estimate"})
 async def ws_estimate(
     hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any], runner: Runner
@@ -399,6 +420,7 @@ def async_register(hass: HomeAssistant) -> None:
         ws_forget,
         ws_assign,
         ws_drop_orphan,
+        ws_access,
         ws_estimate,
         ws_export,
     ):

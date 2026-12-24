@@ -174,3 +174,20 @@ def test_values_from_secrets_file_are_removed_from_notes(tmp_path: Path) -> None
     content = export_book(book, "markdown", "owner", NAMES, "x", [context])["content"]
     assert "sonderwort99" not in content
     assert "homeassistant anmelden" in content
+
+
+def test_access_places_only_in_the_owners_file() -> None:
+    book = data()
+    book.book["access"] = {
+        "own": [{"id": "a", "title": "Router", "where": "Umschlag", "text": "Passwort: geheim77"}],
+        "accounts": [{"name": "Alex", "owner": True, "admin": True, "active": True}],
+        "services": [{"name": "MQTT", "title": "Broker", "account": "haus", "host": None}],
+        "secrets": [{"name": "mqtt_pw", "file": "secrets.yaml", "line": 3, "used": []}],
+        "plain": [{"name": "", "section": "", "file": "a.yaml", "line": 9, "kind": "comment"}],
+    }
+    for file_format in ("html", "markdown"):
+        owner = export_book(book, file_format, "owner", NAMES, "x")["content"]
+        assert "Umschlag" in owner and "Zeile 3" in owner and "geheim77" not in owner
+        public = export_book(book, file_format, "public", NAMES, "x")["content"]
+        for value in ("Umschlag", "mqtt", "secrets.yaml", "Broker", "Alex"):
+            assert value not in public

@@ -98,6 +98,20 @@ async def async_snapshot(hass: HomeAssistant, language: str | None = None) -> Sn
         }
 
     snap.categories = part("categories", categories) or {}
+    try:
+        snap.accounts = [
+            {
+                "name": u.name or "",
+                "owner": u.is_owner,
+                "admin": u.is_admin,
+                "active": u.is_active,
+                "local_only": u.local_only,
+            }
+            for u in await hass.auth.async_get_users()
+            if not u.system_generated
+        ]
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.warning("Konten konnten nicht gelesen werden: %s", type(err).__name__)
     for entry_domain in {e.domain for e in snap.entries} | snap.loaded_domains:
         try:
             integration = async_get_loaded_integration(hass, entry_domain)

@@ -27,7 +27,7 @@ class Drafts {
   clear() { this.#map.clear(); this.flush(); }
 }
 
-const NAV = ["home", "rooms", "lookup", "findings", "changes"];
+const NAV = ["home", "rooms", "lookup", "access", "findings", "changes"];
 
 class HausbuchPanel extends HTMLElement {
   #hass; #route; #narrow = false; #root; #main; #live; #bar; #unsub; #clean = []; #full = new Map(); #timer; #key; #path; #loading; #again = false; #alive = false; #epoch = 0; #old = new Map(); #rev; #want = null; #limit; #count = 0; #conn; #beat; #scrolled;

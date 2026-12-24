@@ -12,7 +12,7 @@ function sheet(app, full, loaded) {
   const part = (key, ...kids) => { const k = kids.flat().filter(Boolean); return k.length ? h("section", {}, h("h3", {}, t(`s.${key}`)), k) : null; };
   return h("div", { class: "paper" },
     h("section", { class: "title" }, picture({ dark: false }), h("h1", {}, book.meta.location ? t("home.title", { name: book.meta.location }) : t("home.title0")), book.overview?.text ? prose(app, book.overview) : h("p", {}, t("home.lead")), h("p", { class: "small" }, t("cov.when", { date: t.date(book.meta.created), v: book.meta.ha_version, s: Math.max(.1, Math.round((book.meta.duration_ms || 0) / 100) / 10) }))),
-    h("section", { class: "toc" }, h("h2", {}, t("p.contents")), h("ol", {}, book.chapters.map((c) => h("li", {}, c.title))),
+    h("section", { class: "toc" }, h("h2", {}, t("p.contents")), h("ol", {}, book.chapters.map((c) => h("li", {}, c.title)), book.access && h("li", {}, t("nav.access"))),
       h("dl", {}, ["rule", "owner", "ai", "ai_guess"].map((o) => [h("dt", {}, origin(app, o)), h("dd", {}, t(`origin.${o}_t`))]))),
     book.chapters.map((c) => {
       const objs = c.objects.map((id) => book.objects[id]).filter(Boolean);
@@ -23,7 +23,22 @@ function sheet(app, full, loaded) {
         part("notes", objs.flatMap((o) => (loaded.get(o.id)?.notes || []).map((n) => h("div", {}, h("b", {}, o.name), h("p", { class: "prose" }, n.text, " ", origin(app, "owner")))))),
         part("limits", c.limits?.length > 0 && h("ul", {}, c.limits.map((l) => h("li", {}, l.replace(/^(Hier endet die Sicht|The view ends here):\s*/, ""))))),
         full && objs.map((o) => { const s = source(app, o), f = loaded.get(o.id); return h("section", { class: "part" }, h("h3", {}, o.name), h("p", { class: "small" }, `${t(`k.${o.kind}`)}. ${s.label}`, s.spot.map((x) => [" ", h("code", {}, x)]), " ", h("code", {}, o.id)), o.summary && h("p", {}, o.summary), LOGIC.has(o.kind) && f?.steps?.length > 0 && steps(app, f.steps, true)); }));
-    }));
+    }), keys(app));
+}
+
+/** Zugänge für den Ausdruck: wo sie stehen, nie der Wert. */
+function keys(app) {
+  const { t, book } = app, a = book.access;
+  if (!a) return null;
+  const at = (s) => t("ac.line", { f: s.file, n: s.line });
+  const list = (key, items, make) => items?.length ? h("section", {}, h("h3", {}, t(`ac.${key}`)), h("ul", {}, items.map((i) => h("li", {}, make(i))))) : null;
+  return h("article", {}, h("div", { class: "ahead" }, h("h2", {}, t("nav.access"))), h("p", {}, t("ac.lead")),
+    list("own", a.own, (o) => [h("b", {}, o.title), ` ${[o.where, o.text].filter(Boolean).join(" – ")}`]),
+    list("accounts", a.accounts?.filter((u) => u.active), (u) => `${u.name} (${t(u.owner ? "ac.owner" : u.admin ? "ac.admin" : "ac.user")})`),
+    list("services", a.services, (s) => [h("b", {}, s.name), ` ${[s.title !== s.name && s.title, s.account && t("ac.account", { x: s.account }), s.host && t("ac.host", { x: s.host })].filter(Boolean).join(", ")}`]),
+    list("secrets", a.secrets, (s) => [h("b", {}, s.name), ` ${at(s)}`]),
+    list("plain", a.plain, (p) => [h("b", {}, p.name || t(p.kind === "comment" ? "ac.comment" : "ac.intext")), ` ${at(p)}`]),
+    h("p", { class: "small" }, t("ac.apps")));
 }
 
 export function printView(app) {
