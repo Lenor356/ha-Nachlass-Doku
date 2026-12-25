@@ -303,7 +303,10 @@ class Index:
                 if entity_id not in self.entries:
                     for key in {entity_id, re.sub(r"_\d+$", "", entity_id)}:
                         self._loose.setdefault(key, []).append(entity_id)
-        return sorted(self._loose.get(f"{domain}.{slug(name)}", ()), key=lambda x: (len(x), x))
+        found = sorted(self._loose.get(f"{domain}.{slug(name)}", ()), key=lambda x: (len(x), x))
+        # „Raum 2“ ist nicht der zweite „Raum“: Eine Nummer hängt HA nur bei gleichem Namen an.
+        exact = [x for x in found if self.states[x].attributes.get("friendly_name") == name]
+        return exact or [x for x in found if x == f"{domain}.{slug(name)}"]
 
     def resolve(self, domain: str, platform: str, unique_id: Any, name: Any) -> str | None:
         """In YAML angelegte Entität ihrer Entitäts-ID zuordnen."""

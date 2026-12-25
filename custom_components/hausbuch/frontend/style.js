@@ -149,7 +149,7 @@ summary{cursor:pointer;list-style:none}summary::-webkit-details-marker{display:n
 .none{color:var(--ink2);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .none .ic{width:18px;height:18px}
 .pager{margin-top:6px;color:var(--ink2);font-size:.92rem}.pager a{margin-left:auto}
-.question,.finding,.obj,.room{background:var(--card);border:1px solid var(--line);border-radius:var(--ha-card-border-radius,14px)}
+.room{scroll-margin-top:130px}.question,.finding,.obj,.room{background:var(--card);border:1px solid var(--line);border-radius:var(--ha-card-border-radius,14px)}
 .question{padding:16px 18px;display:grid;gap:10px;border-left:4px solid var(--warm)}
 .question .ask{font-weight:600}.question .about{font-size:.9rem;margin-top:-6px}
 blockquote,.reason.guess{border-left:3px dashed var(--warm)!important;padding:2px 0 2px 14px!important}

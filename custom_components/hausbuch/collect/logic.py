@@ -65,6 +65,9 @@ class DefinitionIndex:
 
     def _by_name(self) -> None:
         """Definitionen ohne ``unique_id``: Solche Entitäten stehen nie in der Registrierung."""
+        rivals: dict[tuple[str, str], list[Definition]] = {}
+        for (domain, _platform, name), found in self.unnamed.items():
+            rivals.setdefault((domain, name), []).extend(found)
         for (domain, platform, name), found in self.unnamed.items():
             free = self.index.unregistered(domain, name)
             free = [x for x in free if x not in self.entities]
@@ -73,9 +76,9 @@ class DefinitionIndex:
                 free = [named] if named and named not in self.entities else []
             if len(found) == 1 and len(free) == 1:
                 self.entities[free[0]] = found[0]
-            elif len(found) > 1:
+            elif len(both := rivals[domain, name]) > 1:
                 for entity_id in free:
-                    self.unclear[entity_id] = found
+                    self.unclear[entity_id] = both
 
     def _position(self, node: Any) -> tuple[str | None, int | None]:
         return ha_internals.node_position(self.snap.config_dir, node)

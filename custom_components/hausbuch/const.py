@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import time
-from typing import Final
+from collections.abc import Iterable
+from datetime import datetime
+from typing import Any, Final
 
 DOMAIN: Final = "hausbuch"
 VERSION: Final = "0.6.0"
@@ -50,12 +51,11 @@ STORAGE_HELPERS: Final = HELPER_DOMAINS - {"group"}
 # Ab dieser Dauer lohnt der Hinweis, dass ein Neustart die Wartezeit verwirft.
 LONG_WAIT_SECONDS: Final = 15 * 60
 
-_LOADED = time.monotonic()
 
-
-def uptime() -> float:
-    """Sekunden, seit Home Assistant das Hausbuch geladen hat, also etwa seit dem Start."""
-    return time.monotonic() - _LOADED
+def uptime(states: Iterable[Any], now: datetime) -> float:
+    """Sekunden seit dem Start: So alt ist der älteste Zustand, denn jeder entsteht beim Start neu."""
+    changed = [s.last_changed for s in states if getattr(s, "last_changed", None)]
+    return max(0.0, (now - min(changed)).total_seconds()) if changed else 0.0
 
 
 # Steht überall, wo ein Geheimnis stand.

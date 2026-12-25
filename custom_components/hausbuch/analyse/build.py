@@ -639,13 +639,15 @@ class Builder:
                 if obj["source"]["blueprint"] and explained.get("never"):
                     self._mark_idle(obj, explained.get("named") or ())
 
-    @staticmethod
-    def _mark_idle(obj: dict[str, Any], named: Iterable[str]) -> None:
+    def _mark_idle(self, obj: dict[str, Any], named: Iterable[str]) -> None:
         """Verknüpfungen zu Schritten kennzeichnen, die mit den Einstellungen nie laufen."""
-        shown = set(named)
+        shown = {x.lower() for x in named}
+        shown |= {self.index.known.registry_ids.get(x, x) for x in named}
         for edge in obj["edges_out"]:
             if (
                 edge["type"] in ("controls", "calls")
+                # Über Räume oder Vorlagen Gefundenes steht nicht namentlich im Text.
+                and edge["certainty"] == "sure"
                 and not edge["to"].startswith(("ext:", "device:"))
                 and edge["to"] not in shown
             ):
@@ -813,10 +815,11 @@ class Builder:
             unavailable_since=since,
             mentions=self.mentions,
             exposed={o for o in visible if self.index.is_exposed(o)},
-            uptime=uptime(),
+            uptime=self._uptime(),
             hubs=self._modbus_names(),
             origin_of=self._origins(visible),
-            sources_complete=complete,
+            sources_complete=complete
+            and not any(e.domain in _EXTERNAL_LOGIC for e in self.snap.entries),
             configs={o: v["config"] for o, v in visible.items() if v["kind"] == "helper"},
             broken=self.broken,
             ignored=user.get("ignored") or {},
@@ -829,14 +832,9 @@ class Builder:
         if rules.skipped:
             items.append(
                 coverage(
-                    "analysis",
+                    coverage_name(self.language, "states"),
                     "partial",
-                    t(
-                        self.language,
-                        "cov.just_started",
-                        minutes=max(1, int(uptime() // 60)),
-                        count=rules.skipped,
-                    ),
+                    t(self.language, "cov.just_started", count=rules.skipped),
                 )
             )
         for finding in findings:
@@ -999,6 +997,10 @@ class Builder:
             rules.moved,
         )
 
+    def _uptime(self) -> float:
+        now = self.now if self.now.tzinfo else self.now.astimezone()
+        return uptime(self.snap.states, now)
+
     def _modbus_names(self) -> set[str] | None:
         """Alle Modbus-Verbindungen, oder nichts, wenn die YAML nicht ganz lesbar war."""
         if self.snap.yaml.errors:
@@ -1013,17 +1015,20 @@ class Builder:
                     }
         return names
 
-    def _origins(self, visible: Mapping[str, Any]) -> dict[str, tuple[str, bool]]:
-        """Entität → Integration und ob deren Einrichtung gerade läuft."""
+    def _origins(self, visible: Mapping[str, Any]) -> dict[str, tuple[str, bool, str]]:
+        """Entität → Integration, ob deren Einrichtung läuft, und welche es ist."""
         loaded = {
             e.entry_id: str(getattr(e.state, "value", e.state)) == "loaded"
             for e in self.snap.entries
         }
+        titles = {e.entry_id: str(e.title or "") for e in self.snap.entries}
+        many = Counter(e.domain for e in self.snap.entries)
         result = {}
         for entity_id in visible:
             entry = self.index.entries.get(entity_id)
             if entry is not None and entry.config_entry_id in loaded:
-                result[entity_id] = (entry.platform, loaded[entry.config_entry_id])
+                setup = titles[entry.config_entry_id] if many[entry.platform] > 1 else ""
+                result[entity_id] = (entry.platform, loaded[entry.config_entry_id], setup)
         return result
 
     def _energy(self) -> list[dict[str, Any]]:

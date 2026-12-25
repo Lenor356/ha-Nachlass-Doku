@@ -280,6 +280,16 @@ async def scenario(folder: Path, port: int) -> dict[str, Any]:
             check_book(book)
             await check_parts(client, book)
 
+            for entity_id, value in (("sensor.pegel", "1"), ("sensor.pegel_2", "2")):
+                item = await client.call("hausbuch/object", object_id=entity_id)
+                assert item["config"]["state"] == value, item["config"]
+            partly = await client.call("hausbuch/object", object_id="automation.teils")
+            idle = {e["to"] for e in partly["edges_out"] if e.get("idle")}
+            assert idle == {"script.thema_2_senden"}, partly["edges_out"]
+            found = {(f["rule"], f["object"]) for f in book["findings"]}
+            assert ("idle_input", "automation.teils") in found, found
+            assert ("unknown_hub", "automation.fremde_verbindung") in found, found
+
             bell = "automation.klingel_von_aussen"
             obj = await client.call("hausbuch/object", object_id=bell)
             assert "webhook" in obj["yaml"]

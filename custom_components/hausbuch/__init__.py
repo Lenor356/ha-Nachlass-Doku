@@ -65,22 +65,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: HausbuchConfigEntry) -> 
     @callback
     def started(_hass: HomeAssistant) -> None:
         # Erster Lauf, oder der Monatslauf fiel aus, weil HA zu der Zeit nicht lief.
-        if runner.data is None:
+        first = runner.data is None
+        if first:
             runner.start()
-            return
+        wait = _SETTLE - uptime(hass.states.async_all(), dt_util.utcnow())
 
         @callback
         def later(_now: datetime | None = None) -> None:
             if runner.is_overdue(dt_util.now()):
                 runner.start()
-            elif runner.speaks_other_language() or runner.from_other_version():
+            elif first or runner.speaks_other_language() or runner.from_other_version():
+                # Gleich nach dem Start fehlte dem ersten Buch noch manches.
                 # Nach einem Update neu lesen, sonst stünden alte Fehler bis zum Monatslauf da.
                 runner.start(ai=False)
 
         # Direkt nach dem Start fehlen viele Werte noch, das gäbe lauter falsche Befunde.
-        if (wait := _SETTLE - uptime()) > 0:
+        if wait > 0:
             entry.async_on_unload(async_call_later(hass, wait, later))
-        else:
+        elif not first:
             later()
 
     entry.async_on_unload(async_at_started(hass, started))

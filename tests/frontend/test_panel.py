@@ -440,13 +440,17 @@ def run():
         assert page.locator(".listing li").count() == full
         assert "Flur" in page.locator(".listing h2").all_text_contents().__str__()
         page.close()
+        page = page_for("path=/scripts")
+        # Bei Skripten heißt „off“ nur, dass sie gerade nicht laufen.
+        assert "ausgeschaltet" not in page.locator(".listing").inner_text()
+        page.close()
         page = page_for("path=/helpers")
         page.locator("[data-k=li-show]").select_option("unused")
         assert "PV heute" in page.locator(".listing").inner_text()
         page.close()
         page = page_for("path=/energy")
         words = page.locator("main").inner_text()
-        assert "PV Summe" in words and "0.32" in words and "neue art" in words
+        assert "PV Summe" in words and "0,32" in words and "neue art" in words
         assert page.locator(".tree .tree").count() == 2
         page.close()
         page = page_for("path=/yaml")

@@ -22,8 +22,17 @@ _TEXTS: dict[str, tuple[str, str]] = {
         "The YAML configuration contains {count} entries with this name ({places}). Which one belongs here is not certain.",
     ),
     "cov.just_started": (
-        "Home Assistant war beim Lesen erst {minutes} Minuten in Betrieb. {count} Werte fehlten noch und wurden nicht als Befund gezählt.",
-        "Home Assistant had only been running for {minutes} minutes. {count} values were still missing and were not counted as findings.",
+        "Home Assistant war beim Lesen gerade erst gestartet. Noch fehlende Werte ({count}) zählen deshalb nicht als Befund.",
+        "Home Assistant had only just started. Values still missing ({count}) are therefore not counted as findings.",
+    ),
+    "source_down.group.setup.title": (
+        "Bei der Integration „{object}“ läuft „{setup}“ zurzeit nicht, deshalb fehlen {count} benutzte Werte",
+        "In the integration “{object}”, “{setup}” is not running, so {count} used values are missing",
+    ),
+    "source_down.group.setup.detail": ("{list}", "{list}"),
+    "source_down.group.setup.check": (
+        "Die Integration in Home Assistant öffnen, dort steht der Fehler. Ist das Gerät eingeschaltet?",
+        "Open the integration in Home Assistant, the error is shown there. Is the device switched on?",
     ),
     "part.app.error": (
         "Sie meldet einen Fehler und läuft nicht.",

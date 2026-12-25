@@ -69,7 +69,7 @@ class FindingBuilder:
         former: Mapping[str, str] | None = None,
         device_of: Mapping[str, str] | None = None,
         uptime: float = 1e9,
-        origin_of: Mapping[str, tuple[str, bool]] | None = None,
+        origin_of: Mapping[str, tuple[str, bool, str]] | None = None,
         hubs: set[str] | None = None,
     ) -> None:
         """Alle Eingaben sind fertige Daten, HA wird nicht mehr gebraucht."""
@@ -150,7 +150,8 @@ class FindingBuilder:
             if obj["kind"] in ("automation", "script") and any(
                 s.get("rejected") and not s["disabled"] for s in obj["steps"]
             ):
-                severity = "info" if obj["state"] == "off" else "warning"
+                resting = obj["kind"] == "automation" and obj["state"] == "off"
+                severity = "info" if resting else "warning"
                 self.add("no_message", severity, "high", object_id)
         self._opposites()
         self._unavailable()
@@ -162,16 +163,17 @@ class FindingBuilder:
 
     def _group(self) -> None:
         """Gleichartiges zusammenfassen: 15 Werte eines Wechselrichters sind ein Vorfall."""
-        groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+        groups: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
         for finding in self.findings.values():
             rule, object_id = finding["rule"], finding["object"]
             if rule in ("missing_entity", "disabled_target"):
-                groups[rule, object_id].append(finding)
+                groups[rule, object_id, ""].append(finding)
             elif rule == "source_down":
-                groups[rule, f"integration:{self.origin_of[object_id][0]}"].append(finding)
+                domain, _loaded, setup = self.origin_of[object_id]
+                groups[rule, f"integration:{domain}", setup].append(finding)
             elif rule == "unavailable" and (device := self.device_of.get(object_id)):
-                groups[rule, device].append(finding)
-        for (rule, owner), items in groups.items():
+                groups[rule, device, ""].append(finding)
+        for (rule, owner, setup), items in groups.items():
             if owner not in self.objects or len(items) < (
                 2 if rule == "source_down" else _MIN_GROUP
             ):
@@ -187,22 +189,28 @@ class FindingBuilder:
                 worst["severity"],
                 worst["certainty"],
                 owner,
-                "group",
-                texts=f"{rule}.group",
+                f"group {setup}" if setup else "group",
+                texts=f"{rule}.group" + (".setup" if setup else ""),
+                setup=setup,
                 count=len(items),
                 list=" ".join(details),
             )
             # Wer alle einzeln ausgeblendet hatte, will auch die Zusammenfassung nicht sehen.
             if all(i["ignored"] for i in items):
-                self.findings[stable_id("f-", rule, self.objects[owner]["uid"], "group")][
-                    "ignored"
-                ] = True
+                self.findings[
+                    stable_id(
+                        "f-",
+                        rule,
+                        self.objects[owner]["uid"],
+                        f"group {setup}" if setup else "group",
+                    )
+                ]["ignored"] = True
 
     def _hub(self, object_id: str) -> None:
         """Modbus-Verbindungen, die es in der YAML-Konfiguration nicht gibt."""
         if self.hubs is None:
             return
-        for name in sorted(_modbus_hubs(self.configs.get(object_id)) - self.hubs):
+        for name in sorted(_modbus_hubs(self.objects[object_id].get("config")) - self.hubs):
             self.add("unknown_hub", "warning", "medium", object_id, name=name)
 
     def _idle(self, object_id: str, obj: dict[str, Any]) -> None:
@@ -276,7 +284,14 @@ class FindingBuilder:
             # Dass etwas ihn zeigt oder umschaltet, heißt noch nicht, dass er etwas bewirkt.
             edges = self.graph.into.get(object_id, ())
             reacts = [e for e in edges if e["type"] not in ("shows", "controls")]
-            if (edges or object_id in self.exposed) and not (reacts or object_id in self.mentions):
+            kinds = {e["type"] for e in edges}
+            # Ein Ablauf setzt ihn und eine Tafel zeigt ihn: Er ist einfach eine Anzeige.
+            sign = kinds >= {"shows", "controls"} and not object_id.startswith("input_button.")
+            if (
+                (edges or object_id in self.exposed)
+                and not sign
+                and not (reacts or object_id in self.mentions)
+            ):
                 certainty = "medium" if self.sources_complete else "low"
                 self.add("no_effect", "hint", certainty, object_id)
                 return
@@ -342,12 +357,14 @@ class FindingBuilder:
                     days = (self.now - datetime.fromisoformat(since)).days
                 except TypeError, ValueError:
                     days = 0
-            domain, loaded = self.origin_of.get(object_id, ("", True))
+            domain, loaded, setup = self.origin_of.get(object_id, ("", True, ""))
             if self.uptime < _SETTLED and days < 1:
                 self.skipped += 1  # Kurz nach dem Start fehlt manches nur vorübergehend.
                 continue
             if not loaded:
                 integration = self.objects.get(f"integration:{domain}", {}).get("name", domain)
+                if setup:
+                    integration = f"{integration}, {setup}"
                 self.add(
                     "source_down",
                     "warning",

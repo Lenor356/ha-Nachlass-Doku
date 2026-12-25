@@ -456,6 +456,8 @@ _CONDITION_KEYS = {
 }
 
 
+_ENTITY_IDS = re.compile(r"\b[a-z_]+\.[a-z0-9_]+\b|\b[0-9a-f]{32}\b")
+
 # Felder, die bei jedem Auslöser nichts am Sinn ändern
 _PLAIN_FIELDS = frozenset(
     {"trigger", "platform", "id", "alias", "note", "enabled", "variables", "metadata"}
@@ -1898,6 +1900,8 @@ class _Explainer(Phrases):
             where = self._dynamic_target(place) if is_template(place) else ""
             where = where or self.t("from_template")
             return self.t("assigns", t=shown, x=self._plain_place(kind, place) or where)
+        # Was in einem erreichten Aufruf steht, wirkt auch, selbst wenn der Satz es nicht nennt.
+        self.named_ids.update(_ENTITY_IDS.findall(_dump(raw)))
         domain, _, method = name.partition(".")
         first_message = data.get("message")
         phrases = self.x.SERVICES.get(name) or self.x.SERVICES.get(f"{domain}.*")
@@ -1930,8 +1934,11 @@ class _Explainer(Phrases):
         elif (
             domain == "notify"
             and method not in ("send_message", "persistent_notification")
-            and not first_message
-            and not any(is_template(raw.get(k)) for k in ("data", "service_data"))
+            and first_message is None
+            and not any(
+                is_template(raw.get(k))
+                for k in ("data", "service_data", "data_template", "service_data_template")
+            )
         ):
             self.rejected = True
             text = f"{text} ({self.t('no_message')})"
@@ -2854,19 +2861,22 @@ class _Explainer(Phrases):
             parts.append(" ".join(about.split())[:240].rstrip("."))
         selector = _mapping(field.get("selector"))
         if options := _as_list(_mapping(selector.get("select")).get("options")):
-            words = [
-                str(_mapping(x).get("value", x) if isinstance(x, Mapping) else x) for x in options
-            ]
+            words = [_mapping(x).get("value") if isinstance(x, Mapping) else x for x in options]
+            words = [str(x) for x in words if x is not None]
+        if options and words:
             parts.append(self.t("field_options", x=self.join(words, "or", 12)))
         number = _mapping(selector.get("number"))
         if _is_number(number.get("min")) and _is_number(number.get("max")):
             low, high = self.number(number["min"]), self.number(number["max"])
+            unit = number.get("unit_of_measurement")
+            high = f"{high} {self._clean(unit, 20)}" if unit else high
             parts.append(self.t("field_range", a=low, b=high))
         if field.get("default") not in (None, ""):
             parts.append(self.t("field_default", x=self.plain_value(field["default"])))
         if not parts:
             return ""
         name = self.quote(field.get("name") or key)
+        name = self.tech(key) if not field.get("name") else name
         must = f" ({self.t('field_required')})" if field.get("required") else ""
         return f"{name}{must}: {'; '.join(parts)}."
 

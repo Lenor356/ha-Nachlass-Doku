@@ -505,7 +505,7 @@ class _Document:
                 role = words[self.language] if words else row["role"].replace("_", " ")
                 head = f"{kind}, {source['name']}" if source["name"] else kind
                 line: Line = [Strong(f"{head}: "), f"{role}: "]
-                line.append(self.ref(row["id"]) if row["id"] else str(row["value"]))
+                line.append(self.ref(row["id"]) if row["id"] else self._fixed(row["value"]))
                 obj = self.objects.get(row["id"]) or {}
                 if summary := _text(obj.get("summary")):
                     line.append(f". {summary}")
@@ -514,6 +514,11 @@ class _Document:
                     line += [f" ({self.label('from')} ", *self.refs(kids, 8), ")"]
                 items.append(line)
         self.blocks.append(("list", items))
+
+    def _fixed(self, value: Any) -> str:
+        """Fester Preis mit dem Komma der Buchsprache."""
+        text = str(value)
+        return text.replace(".", ",") if self.language == 0 and isinstance(value, float) else text
 
     def _yaml(self) -> None:
         """Was in welcher YAML-Datei angelegt ist."""
@@ -809,9 +814,8 @@ def md_escape(text: str, *, start: bool = True) -> str:
 
     ``start``: Der Text steht am Zeilenanfang, wo auch ``1.`` oder ``-`` etwas bedeuten.
     """
-    text = " ".join(
-        line.strip() for line in str(text).split("\n") if line.strip() or "\n" not in text
-    )
+    if "\n" in (text := str(text)):
+        text = " ".join(line.strip() for line in text.split("\n") if line.strip())
     text = text.replace("&", "&amp;")
     text = _MD_SPECIAL.sub(r"\\\1", text)
     text = re.sub(r"(?i)\b(https?|ftp)://", r"\1&#58;//", text)

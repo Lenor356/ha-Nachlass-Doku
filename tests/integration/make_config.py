@@ -267,6 +267,52 @@ def _dashboard(templates: int) -> dict[str, Any]:
     return {"views": views}
 
 
+# Ein abgeschalteter Schritt, danach Ziele, die der Satz nicht beim Namen nennt
+PARTLY = """
+blueprint:
+  name: Teils
+  domain: automation
+  input:
+    extra:
+      default: false
+    ansage:
+      default: []
+variables:
+  mit_ansage: !input extra
+triggers:
+  - trigger: homeassistant
+    event: start
+actions:
+  - if: "{{ mit_ansage }}"
+    then: !input ansage
+  - action: "{{ 'script.thema_0_senden' if is_state('sun.sun', 'up') else 'script.thema_1_senden' }}"
+"""
+SPECIAL = """
+template:
+  - sensor:
+      - name: Pegel
+        state: "1"
+      - name: Pegel 2
+        state: "2"
+automation:
+  - id: teils
+    alias: Teils
+    use_blueprint:
+      path: erfunden/teils.yaml
+      input:
+        ansage:
+          - action: script.thema_2_senden
+  - id: fremde_verbindung
+    alias: Fremde Verbindung
+    triggers:
+      - trigger: event
+        event_type: nie
+    actions:
+      - action: modbus.write_register
+        data: {hub: anlage, address: 1, slave: 1, value: 5}
+"""
+
+
 def _storage(folder: Path, key: str, data: Any) -> None:
     path = folder / ".storage" / key
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -390,6 +436,8 @@ def make(
         ),
     )
     write("pyscript/beispiel.py", PYSCRIPT)
+    write("blueprints/automation/erfunden/teils.yaml", PARTLY)
+    write("packages/sonderfaelle.yaml", SPECIAL)
     chunk = 500
     for start in range(0, templates, chunk):
         sensors = [

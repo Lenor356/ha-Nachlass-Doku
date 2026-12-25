@@ -165,7 +165,7 @@ function rooms(app, id) {
       h("div", { class: "row" }, app.link(`/hausbuch/lookup/${encodeURIComponent(a.id)}`, { class: "btn" }, t("r.entities")), app.link(a.link, { class: "btn quiet" }, icon("out"), t("src.open"))));
     if (d.open) fill();
     d.append(body);
-    if (a.id === id) queueMicrotask(() => d.scrollIntoView({ block: "center" }));
+    if (a.id === id) queueMicrotask(() => d.scrollIntoView({ block: "start" }));
     return d;
   };
   return h("div", {}, head(t("nav.rooms"), t("r.lead")), [...floors].map(([f, as]) => h("section", { class: "floor" }, h("h2", {}, f || (floors.size > 1 ? t("r.nofloor") : "")), h("div", { class: "roomgrid" }, as.map(room)))));
@@ -182,7 +182,7 @@ function listing(app, page) {
   const place = (o) => (o.source?.type === "yaml" ? o.source.file : null);
   const word = (o) => (helper ? app.hass.localize?.(`component.${o.section}.title`) || book.sections?.[o.section] || o.id.split(".")[0] : t(`k.${o.kind}`));
   const group = { topic: (o) => topic.get(o.chapters?.[0])?.title || t("li.notopic"), room: (o) => room.get(o.area) || t("li.noroom"), file: (o) => place(o) || t("li.ui"), kind: word, name: (o) => (o.name.match(/[\p{L}\d]/u)?.[0] || "#").toUpperCase() };
-  const tests = { on: (o) => o.state === "on" && !o.disabled, off: (o) => o.state === "off" || o.disabled, never: (o) => o.kind !== "scene" && !o.last_triggered, unused: (o) => o.used === 0, finding: (o) => found.has(o.id) };
+  const tests = { on: (o) => o.state === "on" && !o.disabled, off: (o) => o.disabled || (o.kind === "automation" && o.state === "off"), never: (o) => o.kind !== "scene" && !o.last_triggered, unused: (o) => o.used === 0, finding: (o) => found.has(o.id) };
   const shows = page === "automations" ? ["on", "off", "never", "finding"] : helper ? ["unused", "finding"] : ["never", "finding"];
   const now = (o) => { const s = app.hass.states?.[o.id]; return s && t("li.now", { x: app.hass.formatEntityState?.(s) || `${s.state}${s.attributes.unit_of_measurement ? ` ${s.attributes.unit_of_measurement}` : ""}` }); };
   const row = (o) => h("li", {}, app.link(objPath(o.id), {}, o.name),
@@ -222,7 +222,7 @@ function energy(app) {
     return h("li", {}, line, n.kids.length > 0 && h("details", { open: deep < 1 }, h("summary", {}, `${t("en.from")} (${n.kids.length})`), h("ul", { class: "tree" }, n.kids.map((k) => from(k, deep + 1)))));
   };
   const item = (s) => s.rows.map((r) => h("div", { class: "erow" }, h("b", {}, word(t.has(`er.${s.type}.${r.role}`) ? `er.${s.type}.${r.role}` : `er.${r.role}`, r.role)),
-    r.from ? h("ul", { class: "tree top" }, from(r.from, 0)) : h("p", {}, r.id ? [h("code", {}, r.id), " ", h("small", {}, t("en.nothing"))] : String(r.value))));
+    r.from ? h("ul", { class: "tree top" }, from(r.from, 0)) : h("p", {}, r.id ? [h("code", {}, r.id), " ", h("small", {}, t("en.nothing"))] : typeof r.value === "number" ? r.value.toLocaleString(t.lang) + (/price/.test(r.role) && app.hass.config?.currency ? ` ${app.hass.config.currency}` : "") : String(r.value))));
   const types = new Map();
   list.forEach((s) => types.set(s.type, [...(types.get(s.type) || []), s]));
   return h("div", {}, head(t("nav.energy"), t("en.t"), h("div", { class: "row" }, app.link("/energy", { class: "btn main" }, icon("out"), t("en.open")), app.link("/config/energy", { class: "btn" }, t("en.set")))),

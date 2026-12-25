@@ -13,7 +13,7 @@ export function makeData(big, lang) {
   const obj = (id, name, area, o = {}) => {
     const kind = o.kind || (id.startsWith("automation") ? "automation" : id.startsWith("script") ? "script" : id.startsWith("scene") ? "scene" : id.startsWith("input_") || id.startsWith("timer") ? "helper" : "entity");
     const yaml = o.yaml, logic = kind === "automation" || kind === "script";
-    const lite = { id, kind, name, uid: id, area, chapters: [], state: logic ? o.state || "on" : null, disabled: false, last_triggered: logic ? "2026-12-23T21:14:00+01:00" : null,
+    const lite = { id, kind, name, uid: id, area, chapters: [], state: logic ? o.state || (kind === "automation" ? "on" : "off") : null, disabled: false, last_triggered: logic ? "2026-12-23T21:14:00+01:00" : null,
       source: { type: yaml ? "yaml" : o.blueprint ? "blueprint" : "ui", file: yaml || null, line: yaml ? (line += 27) : null, blueprint: o.blueprint || null },
       link: kind === "helper" ? null : yaml ? `/config/${kind}/show/${id}` : `/config/${kind}/edit/${id.split(".")[1]}`, summary: o.summary || null, hash: "abc" };
     objects[id] = lite;

@@ -173,11 +173,18 @@ def test_stopped_integration_is_one_finding() -> None:
         items,
         edges=[edge("automation.a", s, "reads") for s in sensors],
         states=dict.fromkeys(sensors, state),
-        origin_of=dict.fromkeys(sensors, ("cam", False)),
+        origin_of=dict.fromkeys(sensors, ("cam", False, "")),
     )
     assert "unavailable" not in found
     assert "Kamera" in found["source_down"]["title"]
     assert "4" in found["source_down"]["title"]
+    found = build(
+        items,
+        edges=[edge("automation.a", s, "reads") for s in sensors],
+        states=dict.fromkeys(sensors, state),
+        origin_of=dict.fromkeys(sensors, ("cam", False, "Garten")),
+    )
+    assert "„Garten“" in found["source_down"]["title"]  # andere Einrichtungen laufen weiter
 
 
 def test_entry_that_never_runs() -> None:
@@ -201,6 +208,16 @@ def test_button_without_effect() -> None:
 def test_unknown_modbus_connection() -> None:
     items = objects("script.b")
     call = {"sequence": [{"action": "modbus.write_register", "data": {"hub": "alt"}}]}
-    assert "unknown_hub" in build(items, configs={"script.b": call}, hubs={"neu"})
-    assert "unknown_hub" not in build(items, configs={"script.b": call}, hubs={"alt"})
-    assert "unknown_hub" not in build(items, configs={"script.b": call}, hubs=None)
+    items["script.b"]["config"] = call
+    assert "unknown_hub" in build(items, hubs={"neu"})
+    assert "unknown_hub" not in build(items, hubs={"alt"})
+    assert "unknown_hub" not in build(items, hubs=None)
+
+
+def test_switch_that_only_shows_something() -> None:
+    items = objects("input_boolean.fertig", "automation.a", "dashboard:d")
+    edges = [
+        edge("dashboard:d", "input_boolean.fertig", "shows"),
+        edge("automation.a", "input_boolean.fertig", "controls"),
+    ]
+    assert not build(items, edges=edges)
