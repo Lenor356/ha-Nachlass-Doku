@@ -39,8 +39,10 @@ def _modbus_hubs(node: Any) -> set[str]:
         return set()
     found = {hub for item in node.values() for hub in _modbus_hubs(item)}
     if str(node.get("action") or node.get("service") or "").startswith("modbus.write_"):
-        data = node.get("data")
-        hub = data.get("hub", "modbus_hub") if isinstance(data, Mapping) else "modbus_hub"
+        parts = [node[k] for k in ("data", "service_data", "data_template") if node.get(k)]
+        if any(not isinstance(p, Mapping) for p in parts):
+            return found  # Vorlage: Die Verbindung steht erst beim Ablauf fest.
+        hub = {k: v for p in parts for k, v in p.items()}.get("hub", "modbus_hub")
         if isinstance(hub, str) and "{" not in hub and "•" not in hub:
             found.add(hub)
     return found
@@ -284,9 +286,18 @@ class FindingBuilder:
             # Dass etwas ihn zeigt oder umschaltet, heißt noch nicht, dass er etwas bewirkt.
             edges = self.graph.into.get(object_id, ())
             reacts = [e for e in edges if e["type"] not in ("shows", "controls")]
-            kinds = {e["type"] for e in edges}
             # Ein Ablauf setzt ihn und eine Tafel zeigt ihn: Er ist einfach eine Anzeige.
-            sign = kinds >= {"shows", "controls"} and not object_id.startswith("input_button.")
+            # Die Tippaktion der Tafel selbst zählt nicht als Ablauf.
+            is_set = any(
+                e["type"] == "controls"
+                and self.objects.get(e["from"], {}).get("kind") != "dashboard"
+                for e in edges
+            )
+            sign = (
+                is_set
+                and any(e["type"] == "shows" for e in edges)
+                and not object_id.startswith("input_button.")
+            )
             if (
                 (edges or object_id in self.exposed)
                 and not sign

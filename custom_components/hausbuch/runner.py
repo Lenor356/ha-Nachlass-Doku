@@ -89,6 +89,7 @@ class Runner:
         self.phase: str | None = None
         self.progress = 0.0
         self.last_error: str | None = None
+        self.reread_at: datetime | None = None  # Steht fest, solange nach dem Start gewartet wird.
         # Steigt auch über Neustarts hinweg, damit eine offene Seite jede Änderung bemerkt.
         self.revision = int(time.time())
         self._again = False
@@ -146,6 +147,10 @@ class Runner:
             "save_failed": self.save_failed,
             "backups": list(self.store.backups) if self.store else [],
             "has_book": self.data is not None,
+            "version": VERSION,
+            "reread": {"at": self.reread_at.isoformat(), "reason": reason}
+            if self.reread_at and (reason := self.reread_reason())
+            else None,
         }
 
     @callback
@@ -195,6 +200,16 @@ class Runner:
     def from_other_version(self) -> bool:
         """Ob eine andere Fassung des Hausbuchs das Buch geschrieben hat."""
         return self.data is not None and self.data.book["meta"].get("version") != VERSION
+
+    def reread_reason(self) -> str | None:
+        """Warum das Buch neu gelesen werden soll, obwohl der Monatslauf nicht fällig ist."""
+        if self.data is None:
+            return None
+        if self.from_other_version():
+            return "version"
+        if self.speaks_other_language():
+            return "language"
+        return "early" if self.data.book["meta"].get("early") else None
 
     def is_overdue(self, now: datetime) -> bool:
         """Ob der letzte geplante Lauf ausgefallen ist, etwa weil HA aus war."""

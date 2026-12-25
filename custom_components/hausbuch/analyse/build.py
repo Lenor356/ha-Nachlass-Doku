@@ -18,7 +18,7 @@ from ..collect.registries import Index, object_link
 from ..const import LOGIC_KINDS, SCHEMA_VERSION, VERSION, uptime
 from ..models import Ref, RefResult, Snapshot, coverage, edges_from, short_hash, stable_id
 from . import changes as change_rules, chapters as chapter_rules, emergency, energy, moved
-from .findings import FindingBuilder
+from .findings import _SETTLED, FindingBuilder
 from .graph import Graph
 from .i18n import coverage_name, t
 from .moved import question_id
@@ -954,6 +954,8 @@ class Builder:
                 "location": scrub_text(self.snap.location, self.context),
                 "language": self.language,
                 "complete": complete,
+                # Zu kurz nach dem Start gelesen: Der Runner liest noch einmal nach.
+                "early": rules.uptime < _SETTLED,
                 "compared_to": self.memory.baseline_date,
                 # Ohne Vergleichsstand sagt eine leere Liste der Änderungen nichts aus.
                 "first_run": not self.memory.baseline,
@@ -1029,7 +1031,9 @@ class Builder:
             e.entry_id: str(getattr(e.state, "value", e.state)) == "loaded"
             for e in self.snap.entries
         }
-        titles = {e.entry_id: str(e.title or "") for e in self.snap.entries}
+        titles = {
+            e.entry_id: scrub_text(str(e.title or ""), self.context) for e in self.snap.entries
+        }
         many = Counter(e.domain for e in self.snap.entries)
         result = {}
         for entity_id in visible:

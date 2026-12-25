@@ -80,12 +80,16 @@ def clean_user(raw: Mapping[str, Any]) -> dict[str, Any]:
         if kept:
             user["notes"][str(uid)] = kept
     user["answers"] = {
-        key: {"date": "", **answer} for key, answer in _dicts(raw.get("answers"), "answer").items()
+        key: {"date": "", **answer}
+        for key, answer in _dicts(raw.get("answers"), "answer").items()
+        if isinstance(answer.get("uid", ""), str)
     }
     for chapter_id, settings in _dicts(raw.get("chapters")).items():
         for key in ("add", "remove"):
             if key in settings and not isinstance(settings[key], list):
                 settings[key] = []
+            elif key in settings:
+                settings[key] = [x for x in settings[key] if isinstance(x, str)]
         user["chapters"][chapter_id] = settings
     user["ignored"] = _dicts(raw.get("ignored"))
     user["about"] = _dicts(raw.get("about"))
@@ -304,15 +308,20 @@ class HausbuchStore:
         if not stored:
             return None
         objects: dict[str, str] = {}
-        for number in range(stored.get("shards", 0)):
+        shards = stored.get("shards")
+        broken = not isinstance(shards, int)
+        for number in range(0 if broken else shards):
             shard = await self._load(self._store(f"objects_{number}"), dict)
             if shard is None or not isinstance(shard.get("objects"), Mapping):
                 _LOGGER.warning(
                     "Teil %s des Hausbuchs fehlt, ein neuer Lauf stellt ihn her", number
                 )
+                broken = True
                 continue
             objects |= shard["objects"]
         data = BookData(stored["book"], objects, stored["entities"])
+        if broken:
+            data.book["meta"]["early"] = True  # Der Runner liest dann von selbst neu.
         await self.hass.async_add_executor_job(data.refresh)
         return data
 

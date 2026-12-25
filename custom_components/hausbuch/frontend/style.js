@@ -247,7 +247,7 @@ label{font-size:.9rem;color:var(--ink2);display:grid;gap:5px}label>*{color:var(-
 .also{display:grid;gap:8px;margin-top:6px}.also small,.also small a{color:var(--ink2)}.rbody h3{font-size:1rem;margin:4px 0 0}
 .snote{border-left:3px solid var(--good);padding-left:12px;margin-top:4px}
 .hints{border-left:3px solid var(--line);padding-left:14px;color:var(--ink2);display:grid;gap:4px}.proof summary{font-size:.88rem;padding:4px 0}.proof .limits{font-size:.92rem;color:var(--ink2)}.ai>span{max-width:86ch}.privacy{margin-top:4px}
-.todo{display:grid;gap:10px;max-width:72ch;padding-left:1.4em}.todo li::marker{font-weight:600;color:var(--ink2)}.emergency>section{margin-top:34px}.emergency .ask .prose{margin:6px 0}.inputs dd.bad{display:flex;gap:8px;font-weight:500}.inputs dd.bad .ic{color:var(--warm)}
+.todo{list-style:decimal;max-width:72ch;padding-left:1.6em}.todo li{margin-bottom:10px}.question.full{border-left:1px solid var(--line)}.todo li::marker{font-weight:600;color:var(--ink2)}.emergency>section{margin-top:34px}.emergency .ask .prose{margin:6px 0}.inputs dd.bad{display:flex;gap:8px;font-weight:500}.inputs dd.bad .ic{color:var(--warm)}
 .inputs{display:grid;grid-template-columns:minmax(90px,220px) minmax(0,1fr);gap:5px 18px;font-size:.93rem}.inputs dt{color:var(--ink2);overflow-wrap:anywhere}
 .ents{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:.86rem;margin-top:2px}
 .where li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 232px;gap:6px 20px;align-items:center;padding:11px 0;border-top:1px solid var(--line)}.where li:first-child{border:0;padding-top:0}

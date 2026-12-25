@@ -231,7 +231,7 @@ function energy(app) {
     return h("li", {}, line, n.kids.length > 0 && h("details", { open: deep < 1 }, h("summary", {}, `${t("en.from")} (${n.kids.length})`), h("ul", { class: "tree" }, n.kids.map((k) => from(k, deep + 1)))));
   };
   const item = (s) => s.rows.map((r) => h("div", { class: "erow" }, h("b", {}, word(t.has(`er.${s.type}.${r.role}`) ? `er.${s.type}.${r.role}` : `er.${r.role}`, r.role)),
-    r.from ? h("ul", { class: "tree top" }, from(r.from, 0)) : h("p", {}, r.id ? [h("code", {}, r.id), " ", h("small", {}, t("en.nothing"))] : typeof r.value === "number" ? r.value.toLocaleString(t.lang) + (/price/.test(r.role) && app.hass.config?.currency ? ` ${app.hass.config.currency}` : "") : String(r.value))));
+    r.from ? h("ul", { class: "tree top" }, from(r.from, 0)) : h("p", {}, r.id ? [h("code", {}, r.id), " ", h("small", {}, t("en.nothing"))] : typeof r.value === "number" ? r.value.toLocaleString(t.lang, { maximumFractionDigits: 6 }) + (/price/.test(r.role) && app.hass.config?.currency ? ` ${app.hass.config.currency}` : "") : String(r.value))));
   const types = new Map();
   list.forEach((s) => types.set(s.type, [...(types.get(s.type) || []), s]));
   return h("div", {}, head(t("nav.energy"), t("en.t"), h("div", { class: "row" }, app.link("/energy", { class: "btn main" }, icon("out"), t("en.open")), app.link("/config/energy", { class: "btn" }, t("en.set")))),

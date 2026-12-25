@@ -221,3 +221,17 @@ def test_switch_that_only_shows_something() -> None:
         edge("automation.a", "input_boolean.fertig", "controls"),
     ]
     assert not build(items, edges=edges)
+
+
+def test_button_on_a_dashboard_does_not_count_as_a_sign() -> None:
+    items = objects("input_boolean.alt", "dashboard:d")
+    items["dashboard:d"]["kind"] = "dashboard"
+    edges = [edge("dashboard:d", "input_boolean.alt", x) for x in ("shows", "controls")]
+    assert "no_effect" in build(items, edges=edges)
+
+
+def test_modbus_connection_from_a_template_is_not_judged() -> None:
+    items = objects("script.b")
+    for data in ({"data_template": {"hub": "neu"}}, {"data": "{{ werte }}"}):
+        items["script.b"]["config"] = {"sequence": [{"action": "modbus.write_register", **data}]}
+        assert "unknown_hub" not in build(items, hubs={"neu"})

@@ -74,3 +74,14 @@
   zählt „nicht verfügbar“ nicht als Befund, das steht dann unter „Was gelesen wurde“.
 - YAML-Einträge ohne `unique_id` gehören zu Entitäten ohne Registrierungseintrag. Bei mehreren gleichnamigen wird nicht
   geraten, das Buch nennt alle Fundorte.
+
+## 0.7.0
+
+- `book.emergency = {steps, facts, own}`: Notfallseite. `steps` und `facts` entstehen aus Adresse, Installationsart und
+  Sicherungen (`collect/ha_internals.py system_facts`, das Kennwort der Sicherung wird nur auf „vorhanden“ geprüft).
+  `own` sind feste Fragen (`analyse/emergency.py`), Antworten liegen unter `user.emergency`. Gespeichert wird mit
+  `hausbuch/emergency/save {key, text}`. Nicht in der öffentlichen Fassung.
+- Themen beginnen mit ihrer Wirkung (`ch_controls`), der Umfang steht am Ende.
+- `meta.early`: zu kurz nach dem Start gelesen. `status.reread = {at, reason}`: Wann und warum von selbst neu gelesen wird.
+- Vorgaben von Skriptfeldern füllen nur das Formular vor. Fehlt die Angabe beim Aufruf, gibt es die Variable nicht.
+- Das Wort einer Geräteklasse („offen“) entfällt, wenn der Name der Entität schon eines davon enthält.

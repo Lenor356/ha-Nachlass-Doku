@@ -16,14 +16,20 @@ from homeassistant.util import dt as dt_util
 
 
 def setup(
-    monkeypatch: pytest.MonkeyPatch, *, age: float, book: Any, other_version: bool
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    age: float,
+    book: Any,
+    other_version: bool,
+    early: str | None = None,
 ) -> tuple[MagicMock, list[tuple[float, Callable[..., None]]], list[Any]]:
     """Einrichten und so tun, als wäre HA gerade fertig gestartet."""
     runner = MagicMock()
     runner.schedule.return_value = (1, 3, 0)
     runner.is_overdue.return_value = False
     runner.speaks_other_language.return_value = False
-    runner.from_other_version.return_value = other_version
+    runner.running = False
+    runner.reread_reason.return_value = "version" if other_version else early
     delayed: list[tuple[float, Callable[..., None]]] = []
     unload: list[Any] = []
     cancel = MagicMock()
@@ -51,7 +57,7 @@ def setup(
 
 
 def test_first_book_soon_after_the_start_is_read_again(monkeypatch: pytest.MonkeyPatch) -> None:
-    runner, delayed, _ = setup(monkeypatch, age=30, book=None, other_version=False)
+    runner, delayed, _ = setup(monkeypatch, age=30, book=None, other_version=False, early="early")
     runner.start.assert_called_once_with()
     assert 800 < delayed[0][0] < 900
     delayed[0][1]()
@@ -75,3 +81,14 @@ def test_without_an_update_nothing_happens(monkeypatch: pytest.MonkeyPatch) -> N
     runner, delayed, _ = setup(monkeypatch, age=30, book={"x": 1}, other_version=False)
     delayed[0][1]()
     runner.start.assert_not_called()
+
+
+def test_it_waits_for_a_running_scan(monkeypatch: pytest.MonkeyPatch) -> None:
+    runner, delayed, _ = setup(monkeypatch, age=30, book={"x": 1}, other_version=True)
+    runner.running = True
+    delayed[0][1]()
+    runner.start.assert_not_called()
+    assert delayed[1][0] == 60
+    runner.running = False
+    delayed[1][1]()
+    runner.start.assert_called_once_with(ai=False)

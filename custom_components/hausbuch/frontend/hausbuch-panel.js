@@ -32,7 +32,7 @@ const NAV = ["home", "emergency", "rooms", "automations", "scripts", "helpers", 
 const HOME_OF = { automation: "automations", script: "scripts", scene: "scripts", helper: "helpers", integration: "parts", app: "parts" };
 
 class HausbuchPanel extends HTMLElement {
-  #hass; #route; #narrow = false; #root; #main; #live; #bar; #unsub; #clean = []; #full = new Map(); #timer; #key; #path; #loading; #again = false; #alive = false; #epoch = 0; #old = new Map(); #rev; #want = null; #limit; #count = 0; #conn; #beat; #scrolled;
+  #hass; #route; #narrow = false; #root; #main; #live; #bar; #unsub; #clean = []; #full = new Map(); #timer; #key; #path; #loading; #again = false; #alive = false; #epoch = 0; #old = new Map(); #rev; #want = null; #limit; #count = 0; #conn; #beat; #scrolled; #own;
 
   constructor() {
     super();
@@ -204,6 +204,8 @@ class HausbuchPanel extends HTMLElement {
     const was = this.app.status;
     const hadFault = this.app.fault;
     const wasOffline = this.app.offline;
+    // Nach einem Update läuft in einer offenen Seite noch das alte Programm.
+    this.#own ??= s.version; this.app.stale = !!s.version && this.#own !== s.version;
     this.app.status = s; this.app.fault = null; this.app.offline = false;
     const relook = this.#look();
     this.#pulse();
@@ -396,6 +398,12 @@ class HausbuchPanel extends HTMLElement {
     const { app } = this, { t } = app, s = app.status;
     if (!app.book && s?.running) { this.#main.querySelector(".building")?.dispatchEvent(new CustomEvent("progress")); }
     if (app.offline && app.book && !app.fault) { this.#live.replaceChildren(h("div", { class: "strip lost", role: "status" }, icon("warn"), h("span", {}, t("conn.lost")))); return; }
+    if (app.stale) { this.#live.replaceChildren(h("div", { class: "strip wait", role: "status" }, icon("info"), h("span", {}, t("wait.stale")), h("button", { class: "btn", type: "button", onclick: () => { app.drafts.flush(); location.reload(); } }, t("wait.reload")))); return; }
+    if (!s?.running && s?.reread && app.book && !app.fault) {
+      const at = new Date(s.reread.at).toLocaleTimeString(t.lang === "de" ? "de-DE" : "en-GB", { hour: "2-digit", minute: "2-digit" });
+      this.#live.replaceChildren(h("div", { class: "strip wait", role: "status" }, icon("info"), h("span", {}, t(`wait.${s.reread.reason}`, { at, date: t.date(app.book.meta.created), v: app.book.meta.version || "?", own: s.version }))));
+      return;
+    }
     if (!s?.running || !app.book || app.fault) { this.#live.replaceChildren(); return; }
     const p = Math.round((s.progress || 0) * 100);
     const old = this.#live.firstChild;

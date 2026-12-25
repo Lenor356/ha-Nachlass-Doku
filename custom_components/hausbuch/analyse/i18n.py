@@ -54,10 +54,7 @@ _TEXTS: dict[str, tuple[str, str]] = {
         "„{name}“ fehlt, weil die Integration „{integration}“ nicht läuft",
         "“{name}” is missing because the integration “{integration}” is not running",
     ),
-    "source_down.detail": (
-        "Benutzt wird es von: {users}.",
-        "It is used by: {users}.",
-    ),
+    "source_down.detail": ("„{name}“, benutzt von: {users}.", "“{name}”, used by: {users}."),
     "source_down.check": (
         "Die Integration in Home Assistant öffnen, dort steht der Fehler.",
         "Open the integration in Home Assistant, the error is shown there.",

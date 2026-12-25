@@ -37,6 +37,7 @@ VIEWS = {
     "automations": "path=/automations",
     "helpers": "path=/helpers",
     "energy": "path=/energy",
+    "emergency": "path=/emergency",
     "yaml": "path=/yaml",
     "rooms": "path=/rooms/flur",
     "lookup": "case=big&path=/lookup",

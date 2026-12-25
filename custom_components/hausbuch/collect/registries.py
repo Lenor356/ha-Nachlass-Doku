@@ -20,6 +20,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.translation import async_get_translations
 from homeassistant.loader import async_get_loaded_integration
+from homeassistant.util import slugify
 
 from ..const import DOMAIN, HELPER_DOMAINS, LANGUAGE_AUTO
 from ..models import Known, Snapshot, coverage
@@ -417,12 +418,9 @@ class Index:
         return sorted(set(people)), sorted(set(places))
 
 
-_UMLAUTS = str.maketrans({"ä": "a", "ö": "o", "ü": "u", "ß": "ss"})
-
-
 def slug(text: str) -> str:
-    """Vereinfachte Fassung von HAs slugify, ohne Abhängigkeit und schnell."""
-    return re.sub(r"[^a-z0-9]+", "_", text.lower().translate(_UMLAUTS)).strip("_")
+    """Kennung, die HA aus einem Namen macht."""
+    return slugify(str(text))
 
 
 def object_link(kind: str, object_id: str, unique_id: Any, file: str | None) -> str | None:

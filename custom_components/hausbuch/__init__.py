@@ -5,7 +5,7 @@ Die Integration liest nur. Geschrieben wird ausschließlich unter ``.storage/hau
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_FINAL_WRITE
@@ -72,15 +72,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: HausbuchConfigEntry) -> 
 
         @callback
         def later(_now: datetime | None = None) -> None:
+            if runner.running:  # Ein Lauf mit KI kann Stunden dauern, danach nachsehen.
+                entry.async_on_unload(async_call_later(hass, 60, later))
+                return
+            runner.reread_at = None
             if runner.is_overdue(dt_util.now()):
                 runner.start()
-            elif first or runner.speaks_other_language() or runner.from_other_version():
-                # Gleich nach dem Start fehlte dem ersten Buch noch manches.
+            elif runner.reread_reason():
                 # Nach einem Update neu lesen, sonst stünden alte Fehler bis zum Monatslauf da.
+                # Ebenso, wenn zu früh nach dem Start gelesen wurde.
                 runner.start(ai=False)
 
         # Direkt nach dem Start fehlen viele Werte noch, das gäbe lauter falsche Befunde.
         if wait > 0:
+            runner.reread_at = dt_util.now() + timedelta(seconds=wait)
             entry.async_on_unload(async_call_later(hass, wait, later))
         elif not first:
             later()
