@@ -167,6 +167,8 @@ class DefinitionIndex:
                 for k in ("trigger", "triggers", "condition", "conditions", "action", "actions")
                 if section == "template" and k in node
             }
+            if section == "modbus" and domain is None and isinstance(node.get("name"), str):
+                shared["hub"] = node["name"]
             for key, item in node.items():
                 name = str(key)
                 next_domain = _PLURALS.get(name, name)

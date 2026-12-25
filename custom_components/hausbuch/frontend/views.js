@@ -165,6 +165,94 @@ function rooms(app, id) {
   return h("div", {}, head(t("nav.rooms"), t("r.lead")), [...floors].map(([f, as]) => h("section", { class: "floor" }, h("h2", {}, f || (floors.size > 1 ? t("r.nofloor") : "")), h("div", { class: "roomgrid" }, as.map(room)))));
 }
 
+// ---- Automationen, Skripte und Szenen, Helfer
+function listing(app, page) {
+  const { t, book } = app;
+  const kinds = { automations: ["automation"], scripts: ["script", "scene"], helpers: ["helper"] }[page], helper = page === "helpers";
+  const st = ((app.ui.lists ??= {})[page] ??= { q: "", group: helper ? "kind" : "topic", show: "" });
+  const all = Object.values(book.objects).filter((o) => kinds.includes(o.kind)).sort((a, b) => a.name.localeCompare(b.name, t.lang, { numeric: true }));
+  const found = new Set(book.findings.filter((f) => !f.ignored).map((f) => f.object));
+  const topic = new Map(book.chapters.map((c) => [c.id, c])), room = new Map(book.areas.map((a) => [a.id, a.name]));
+  const place = (o) => (o.source?.type === "yaml" ? o.source.file : null);
+  const word = (o) => (helper ? app.hass.localize?.(`component.${o.section}.title`) || book.sections?.[o.section] || o.id.split(".")[0] : t(`k.${o.kind}`));
+  const group = { topic: (o) => topic.get(o.chapters?.[0])?.title || t("li.notopic"), room: (o) => room.get(o.area) || t("li.noroom"), file: (o) => place(o) || t("li.ui"), kind: word, name: (o) => (o.name.match(/[\p{L}\d]/u)?.[0] || "#").toUpperCase() };
+  const tests = { on: (o) => o.state === "on" && !o.disabled, off: (o) => o.state === "off" || o.disabled, never: (o) => o.kind !== "scene" && !o.last_triggered, unused: (o) => !o.used, finding: (o) => found.has(o.id) };
+  const shows = page === "automations" ? ["on", "off", "never", "finding"] : helper ? ["unused", "finding"] : ["never", "finding"];
+  const now = (o) => { const s = app.hass.states?.[o.id]; return s && t("li.now", { x: app.hass.formatEntityState?.(s) || `${s.state}${s.attributes.unit_of_measurement ? ` ${s.attributes.unit_of_measurement}` : ""}` }); };
+  const row = (o) => h("li", {}, app.link(objPath(o.id), {}, o.name),
+    kinds.length > 1 && o.kind === "scene" && h("span", { class: "tag" }, t("k.scene")), tests.off(o) && !helper && h("span", { class: "tag" }, t("li.off")), found.has(o.id) && h("span", { class: "tag bad" }, t("li.nofinding")), helper && o.used === 0 && h("span", { class: "tag" }, t("li.unused")),
+    o.summary && h("p", {}, o.summary),
+    h("small", { class: "facts" }, [helper && now(o), helper && o.used > 0 && t("li.used", { n: o.used }), st.group !== "room" && room.get(o.area), o.last_triggered && t("li.last", { date: t.date(o.last_triggered) }), place(o) && `${o.source.file}${o.source.line ? `:${o.source.line}` : ""}`].filter(Boolean).join(" · ")));
+  const body = h("div", { class: "listing" });
+  const draw = () => {
+    const words = st.q.toLowerCase().split(/\s+/).filter(Boolean);
+    const list = all.filter((o) => { const s = `${o.name} ${o.id} ${o.summary || ""} ${room.get(o.area) || ""}`.toLowerCase(); return words.every((w) => s.includes(w)) && (!st.show || tests[st.show](o)); });
+    const sets = new Map();
+    list.forEach((o) => { const g = group[st.group](o); sets.set(g, [...(sets.get(g) || []), o]); });
+    const last = [t("li.notopic"), t("li.noroom")];
+    const order = [...sets].sort((a, b) => last.includes(a[0]) - last.includes(b[0]) || a[0].localeCompare(b[0], t.lang, { numeric: true }));
+    const parts = order.map(([g, xs]) => h("section", {}, h("h2", { tabindex: "-1" }, g, " ", h("span", { class: "cnt" }, xs.length)), chunked(app, xs, row, { size: 40, tag: "ul", cls: "results" })));
+    const jump = order.length > 2 && h("div", { class: "chips jump" }, order.map(([g, xs], i) => h("button", { class: "chip", type: "button", onclick: () => { const el = parts[i].querySelector("h2"); el.scrollIntoView({ block: "start" }); el.focus({ preventScroll: true }); } }, `${g} (${xs.length})`)));
+    body.replaceChildren(h("p", { class: "facts", role: "status" }, t("li.count", { n: list.length })), ...(list.length ? [jump, ...parts].filter(Boolean) : [h("p", { class: "none" }, t("li.none"))]));
+  };
+  const pick = (key, values, label) => h("select", { "data-k": `li-${key}`, onchange: (e) => { st[key] = e.target.value; draw(); } }, values.map((v) => h("option", { value: v, selected: st[key] === v }, label(v))));
+  const q = h("input", { type: "search", value: st.q, "data-k": "li-q", oninput: debounce(() => { st.q = q.value.trim(); draw(); }, 150) });
+  draw();
+  return h("div", {}, head(t(`nav.${page}`), t(`li.${page}_t`)), h("div", { class: "filters three" }, h("label", {}, t("li.find"), q),
+    h("label", {}, t("li.group"), pick("group", helper ? ["kind", "topic", "room", "file", "name"] : ["topic", "room", "file", "name"], (v) => t(`li.${v}`))),
+    h("label", {}, t("li.show"), pick("show", ["", ...shows], (v) => t(`li.${v || "all"}`)))), body);
+}
+const automations = (app) => listing(app, "automations"), scripts = (app) => listing(app, "scripts"), helpers = (app) => listing(app, "helpers");
+
+// ---- Energie-Dashboard mit Herkunft jedes Werts
+function energy(app) {
+  const { t, book } = app;
+  const list = book.energy || [], word = (key, rest) => (t.has(key) ? t(key) : String(rest).replace(/_/g, " "));
+  const live = (id) => { const s = app.hass.states?.[id]; return s ? app.hass.formatEntityState?.(s) || `${s.state} ${s.attributes.unit_of_measurement || ""}` : ""; };
+  const from = (n, deep) => {
+    const o = book.objects[n.id], where = o?.source?.file && `${o.source.file}${o.source.line ? `:${o.source.line}` : ""}`;
+    const platform = app.hass.entities?.[n.id]?.platform, name = platform && (book.integrations.find((i) => i.domain === platform)?.name || platform);
+    const line = [ref(app, n.id), h("span", { class: "live-v" }, live(n.id)), h("p", {}, (o?.section || o?.kind === "helper") && o.summary ? o.summary : name ? t("en.source", { x: name }) : ""), where && h("small", { class: "facts" }, where)];
+    return h("li", {}, line, n.kids.length > 0 && h("details", { open: deep < 1 }, h("summary", {}, `${t("en.from")} (${n.kids.length})`), h("ul", { class: "tree" }, n.kids.map((k) => from(k, deep + 1)))));
+  };
+  const item = (s) => s.rows.map((r) => h("div", { class: "erow" }, h("b", {}, word(t.has(`er.${s.type}.${r.role}`) ? `er.${s.type}.${r.role}` : `er.${r.role}`, r.role)),
+    r.from ? h("ul", { class: "tree top" }, from(r.from, 0)) : h("p", {}, r.id ? [h("code", {}, r.id), " ", h("small", {}, t("en.nothing"))] : String(r.value))));
+  const types = new Map();
+  list.forEach((s) => types.set(s.type, [...(types.get(s.type) || []), s]));
+  return h("div", {}, head(t("nav.energy"), t("en.t"), h("div", { class: "row" }, app.link("/energy", { class: "btn main" }, icon("out"), t("en.open")), app.link("/config/energy", { class: "btn" }, t("en.set")))),
+    !list.length && h("p", { class: "none" }, t("li.none")),
+    [...types].map(([type, xs]) => h("section", {}, h("h2", {}, word(`en.${type}`, type), " ", h("span", { class: "cnt" }, xs.length)), chunked(app, xs, (s) => h("div", { class: "obj ebox" }, s.name && h("h3", {}, s.name), item(s)), { size: 20, cls: "stack" }))));
+}
+
+// ---- YAML nach Datei
+function yaml(app) {
+  const { t, book } = app;
+  const st = (app.ui.yaml ??= { q: "" });
+  const files = new Map(), put = (file) => files.get(file) || files.set(file, { sections: [], items: [] }).get(file);
+  (book.yaml || []).forEach((s) => s.file && put(s.file).sections.push(s));
+  Object.values(book.objects).forEach((o) => { if (o.source?.type === "yaml" && o.source.file && o.kind !== "dashboard") put(o.source.file).items.push(o); });
+  const body = h("div", { class: "listing" });
+  const row = (o) => h("li", {}, app.link(objPath(o.id), {}, o.name), o.kind !== "entity" && h("span", { class: "tag" }, t(`k.${o.kind}`)), o.used === 0 && h("span", { class: "tag" }, t("li.unused")), h("p", {}, o.summary || ""), h("small", { class: "facts" }, `${o.id}${o.source.line ? ` · ${t("ya.line", { n: o.source.line })}` : ""}`));
+  const draw = () => {
+    const words = st.q.toLowerCase().split(/\s+/).filter(Boolean);
+    const hit = (s) => words.every((w) => s.toLowerCase().includes(w));
+    const boxes = [...files].sort((a, b) => a[0].localeCompare(b[0], t.lang)).map(([file, f]) => {
+      const items = f.items.filter((o) => hit(`${o.name} ${o.id} ${o.summary || ""} ${file}`)).sort((a, b) => (a.source.line || 0) - (b.source.line || 0));
+      if (words.length && !items.length && !f.sections.some((s) => hit(`${s.section} ${s.name || ""} ${file}`))) return null;
+      const inner = h("div", { class: "rbody" });
+      const fill = () => { if (inner.childNodes.length) return; inner.append(f.sections.length ? h("div", {}, h("h3", {}, t("ya.sections")), h("p", { class: "chips" }, f.sections.map((s) => { const id = `integration:${s.section}`, label = `${s.section}${s.name && s.name.toLowerCase() !== s.section ? ` (${s.name})` : ""}${s.line ? ` · ${t("ya.line", { n: s.line })}` : ""}`; return book.objects[id] ? app.link(objPath(id), { class: "chip" }, label) : h("span", { class: "chip" }, label); }))) : "", items.length ? chunked(app, items, row, { size: 40, tag: "ul", cls: "results" }) : ""); };
+      const d = h("details", { class: "room", open: words.length > 0 || app.ui.open.has(`y:${file}`), ontoggle: (e) => { app.ui.open[e.target.open ? "add" : "delete"](`y:${file}`); if (e.target.open) fill(); } },
+        h("summary", {}, h("span", { class: "ricon" }, icon("config")), h("span", { class: "rname" }, h("b", {}, file), h("small", {}, [items.length > 0 && t("li.count", { n: items.length }), f.sections.length > 0 && f.sections.map((s) => s.section).slice(0, 6).join(", ")].filter(Boolean).join(" · "))), icon("down", "chev")), inner);
+      if (d.open) fill();
+      return d;
+    }).filter(Boolean);
+    body.replaceChildren(...(boxes.length ? boxes : [h("p", { class: "none", role: "status" }, t(files.size ? "li.none" : "ya.none"))]));
+  };
+  const q = h("input", { type: "search", value: st.q, "data-k": "ya-q", oninput: debounce(() => { st.q = q.value.trim(); draw(); }, 150) });
+  draw();
+  return h("div", {}, head(t("nav.yaml"), t("ya.t")), h("div", { class: "filters one" }, h("label", {}, t("li.find"), q)), body);
+}
+
 // ---- Nachschlagen
 function lookup(app, area) {
   const { t, book } = app;
@@ -399,4 +487,4 @@ function texts(app) {
     h("section", {}, h("h2", {}, t("own.wipe")), h("p", { class: "sub" }, t("own.wipe_lead")), button(t("own.wipe_open"), () => wipeDialog(app), "bad")));
 }
 
-export const pages = { home, rooms, parts, lookup, access, findings, changes, questions, texts };
+export const pages = { home, rooms, automations, scripts, helpers, energy, yaml, parts, lookup, access, findings, changes, questions, texts };

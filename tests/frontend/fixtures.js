@@ -80,6 +80,16 @@ export function makeData(big, lang) {
   deep.push(st("trigger", "1", l("Wenn der Tag endet", "When the day ends")), st("action", "1", l("Wenn jemand zu Hause ist, dann:", "If someone is home:"), [], { kind: "if" }), st("action", "1.1", l("Schaltet ‚Licht Flur‘ ein", "Turns on ‘Hallway light’"), ["light.flur"], { kind: "do" }), st("action", "1.2", l("Wählt den ersten passenden Fall:", "Picks the first matching case:"), [], { kind: "choose" }), st("action", "1.2.1", l("Fall 1: Wenn es dunkel ist, dann:", "Case 1: if it is dark:"), [], { kind: "case" }), st("action", "1.2.1.1", l("Fährt den Rollladen herunter", "Closes the blind"), ["cover.probe"], { kind: "do" }), st("action", "1.2.2", l("Sonst:", "Otherwise:"), [], { kind: "else" }), st("action", "1.2.2.1", l("Wartet 5 Sekunden", "Waits 5 seconds"), [], { kind: "wait" }), st("action", "1.3", l("Sonst:", "Otherwise:"), [], { kind: "else" }), st("action", "1.3.1", l("Beendet den Ablauf", "Ends the routine"), [], { kind: "stop" }), st("action", "2", l("Wiederholt 3-mal:", "Repeats 3 times:"), [], { kind: "repeat" }), st("action", "2.1", l("Schickt eine Nachricht", "Sends a message"), [], { kind: "message" }));
   obj("automation.alles_aus", l("Alles aus", "All off"), "flur", { summary: l("Schaltet abends alles aus.", "Turns everything off in the evening."), steps: deep, out: [...pics, ...plugs].map((x) => e("automation.alles_aus", x, "controls")) });
 
+  // Helfer, YAML und Energie
+  Object.assign(objects["input_boolean.gaeste"], { section: "input_boolean", used: 1 });
+  obj("sensor.pv_summe", l("PV Summe", "PV total"), "technik", { summary: l("Berechnet seinen Wert so: (Wert von ‚PV Süd‘ plus Wert von ‚PV West‘).", "Calculates its value like this: (value of ‘PV south’ plus value of ‘PV west’).") });
+  Object.assign(objects["sensor.pv_summe"], { kind: "entity", section: "template", used: 1, source: { type: "yaml", file: "templates.yaml", line: 12, blueprint: null } });
+  obj("sensor.pv_tag", l("PV heute", "PV today"), "technik", { summary: l("Zählt mit, um wie viel ‚PV Summe‘ steigt, und beginnt jeden Tag wieder bei null.", "Counts how much ‘PV total’ increases and starts from zero every day.") });
+  Object.assign(objects["sensor.pv_tag"], { kind: "helper", section: "utility_meter", used: 0 });
+  const energy = [{ type: "solar", name: null, rows: [{ role: "stat_energy_from", id: "sensor.pv_tag", value: "sensor.pv_tag", from: { id: "sensor.pv_tag", kids: [{ id: "sensor.pv_summe", kids: [{ id: "sensor.pv_sued", kids: [] }, { id: "sensor.pv_west", kids: [] }] }] } }] },
+    { type: "grid", name: l("Hausanschluss", "House connection"), rows: [{ role: "stat_energy_from", id: "tibber:bezug", value: "tibber:bezug" }, { role: "number_energy_price", id: null, value: 0.32 }] }, { type: "neue_art", name: null, rows: [{ role: "stat_neu", id: "sensor.pv_summe", value: "sensor.pv_summe", from: { id: "sensor.pv_summe", kids: [] } }] }];
+  const yamlParts = [{ section: "template", name: "Template", package: null, file: "configuration.yaml", line: 14, count: 3 }, { section: "recorder", name: "Recorder", package: null, file: "configuration.yaml", line: 30, count: 2 }];
+
   const simple = [
     ["ch-tuer", l("Haustür und Alarm", "Front door and alarm"), "security", "flur", l("Meldet, wenn nachts eine Tür offen steht, und schaltet beim Klingeln das Außenlicht ein.", "Reports when a door is open at night and turns on the outdoor light when someone rings.")],
     ["ch-solar", l("Solarstrom und Batterie", "Solar power and battery"), "energy", "technik", l("Verschiebt die Spülmaschine und das Warmwasser in Stunden mit viel Sonne.", "Moves the dishwasher and hot water to sunny hours.")],
@@ -129,6 +139,7 @@ export function makeData(big, lang) {
   const tech = makeTech(l, objects, full, flurOn);
   return { full, entities, book: {
     schema: 1, meta: { created: "2026-12-24T04:20:09+01:00", ha_version: "2026.12.3", location: l("Haus am Weg", "House on the lane"), language: lang, complete: true, duration_ms: 3240, ai_used: true, compared_to: "2026-12-01T04:20:09+01:00", first_run: false, counts: { automation: logic, script: 0, scene: 1, helper: 1, device: big ? 470 : 38, entity: entities.length, area: 7, integration: 4, dashboard: 1, finding: findings.length, question: questions.length } },
+    energy, yaml: yamlParts, sections: { template: "Template", utility_meter: l("Verbrauchszähler", "Utility meter"), input_boolean: l("Schalter", "Toggle") },
     chapters, objects, areas, integrations: tech.integrations, apps: tech.apps,
     access: {
       own: [{ id: "a1", title: l("Router", "Router"), where: l("Umschlag im Tresor", "Envelope in the safe"), text: "", date: "2026-12-20T10:00:00+01:00" }],

@@ -73,7 +73,7 @@ export function steps(app, list, paper) {
 }
 
 /** Nachbarn fürs Schaubild. Sind es zu viele, stehen gleichartige gemeinsam in einem Kasten. */
-export function around(app, o, edges, turned) {
+export function around(app, o, edges, turned, list = []) {
   const seen = new Map();
   for (const e of edges) {
     const id = e.from === o.id ? e.to : e.from, turn = turned.includes(e.type);
@@ -87,12 +87,23 @@ export function around(app, o, edges, turned) {
   const { t } = app;
   const many = new Set(all.map((x) => x.id)).size > 11, sets = new Map();
   all.forEach((x) => { const key = many ? `${x.out}${x.soft}${word(x.id)}` : `${x.id}${x.out}`; sets.set(key, [...(sets.get(key) || []), x]); });
+  const groups = new Map();
   for (const [key, xs] of sets) {
     if (xs.length === 1) put(xs[0].id, nameOf(app, xs[0].id), kindOf(app, xs[0].id), xs[0]);
-    else put(`group:${key}`, t("flow.group", { n: xs.length, k: word(xs[0].id), x: xs.map((x) => nameOf(app, x.id)).join(", ") }), kindOf(app, xs[0].id), xs[0]);
+    else groups.set(`group:${key}`, xs.map((x) => x.id)) && put(`group:${key}`, t("flow.group", { n: xs.length, k: word(xs[0].id), x: xs.map((x) => nameOf(app, x.id)).join(", ") }), kindOf(app, xs[0].id), xs[0]);
   }
-  return { nodes, edges: out };
+  // Uhrzeiten und Nachrichten sind keine Entitäten, gehören aber ins Bild.
+  const extra = (s) => (s.disabled ? null : s.phase === "trigger" && !s.entities?.length && String(s.no) !== "0" ? "trigger" : s.kind === "message" && !xsHas(all, "ext:notify:") ? "message" : null);
+  const said = new Set();
+  for (const s of list) {
+    const kind = extra(s), label = s.label || s.text;
+    if (!kind || said.has(label) || said.size > 7) continue;
+    said.add(label);
+    put(`step:${kind}${s.no}`, label, kind, { out: kind === "message", type: kind === "message" ? "controls" : "triggers" });
+  }
+  return { nodes, edges: out, groups };
 }
+const xsHas = (xs, start) => xs.some((x) => x.out && x.id.startsWith(start));
 
 function whereRow(app, o) {
   const { t } = app;
@@ -297,8 +308,9 @@ export function object(app, o) {
     const causes = [...out.filter((e) => READS.includes(e.type)).map((e) => ["out", e]), ...into.filter((e) => !READS.includes(e.type)).map((e) => ["in", e])];
     const effects = [...out.filter((e) => !READS.includes(e.type)).map((e) => ["out", e]), ...into.filter((e) => READS.includes(e.type)).map((e) => ["in", e])];
     // Auslöser stehen als Kante „von der Automation zum Auslöser“; im Bild sollen sie von links kommen.
-    const near = around(app, o, [...into, ...out], READS);
-    const pic = near.edges.length > 1 ? flowView(app, near, (n) => (n.id === o.id || n.id.startsWith("group:") ? null : opener(app, n.id))) : null;
+    const near = around(app, o, [...into, ...out], READS, f.steps);
+    const open = (n) => (near.groups.has(n.id) ? () => app.dialog(t("flow.members"), () => h("ul", { class: "form plain" }, near.groups.get(n.id).map((id) => h("li", {}, ref(app, id))))) : n.id === o.id || n.id.startsWith("step:") ? null : opener(app, n.id));
+    const pic = near.edges.length > 1 ? flowView(app, near, open) : null;
     const texts = (f.texts || []).filter((x) => x.text);
     const fs = (f.findings || []).map((id) => book.findings.find((x) => x.id === id)).filter((x) => x && !x.ignored);
     const qs = h("div", { class: "stack" });

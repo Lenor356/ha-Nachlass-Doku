@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 _TEXTS: dict[str, tuple[str, str]] = {
+    "energy": ("Energie-Dashboard", "Energy dashboard"),
     # Kapitel
     "rest": ("Sonstiges", "Miscellaneous"),
     "theme.heating": ("Heizung und Klima", "Heating and climate"),

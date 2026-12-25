@@ -17,7 +17,7 @@ from ..collect.refs import config_refs, knx_addresses, logic_refs, pyscript_func
 from ..collect.registries import Index, object_link
 from ..const import LOGIC_KINDS, SCHEMA_VERSION, VERSION
 from ..models import Ref, RefResult, Snapshot, coverage, edges_from, short_hash, stable_id
-from . import changes as change_rules, chapters as chapter_rules, moved
+from . import changes as change_rules, chapters as chapter_rules, energy, moved
 from .findings import FindingBuilder
 from .graph import Graph
 from .i18n import coverage_name, t
@@ -115,6 +115,7 @@ class Builder:
         self.mentions: set[str] = set()
         self.broken: set[str] = set()
         self.errors: list[str] = []
+        self.energy: list[dict[str, Any]] = []
         self.graph = Graph()
 
     def _check(self) -> None:
@@ -326,6 +327,7 @@ class Builder:
                     source=source,
                     file=definition.file,
                     line=definition.line,
+                    section=definition.section,
                 )
                 self._reasons(obj, None, None)
                 if package := logic.package_name(definition.file):
@@ -354,6 +356,7 @@ class Builder:
                     source="yaml",
                     file=definition.file,
                     line=definition.line,
+                    section=definition.section,
                 )
                 self._reasons(obj, None, None)
                 result = config_refs(config, self.index.known, entity_id)
@@ -474,9 +477,19 @@ class Builder:
         for _name, value in self.definitions.leftovers:
             result = config_refs(value, self.index.known)
             self.mentions |= result.mentions | {r.to for r in result.refs}
-        if energy := self.snap.storage.get("energy"):
-            result = config_refs(energy, self.index.known)
-            self.mentions |= result.mentions | {r.to for r in result.refs}
+        config = redact(self.snap.storage.get("energy"), context=self.context)
+        self.energy = energy.sources(config)
+        if self.energy:
+            self._add(
+                energy.ENERGY_ID,
+                "dashboard",
+                t(self.language, "energy"),
+                config=config,
+                source="ui",
+                uid=energy.ENERGY_ID,
+                link="/energy",
+            )
+            self._remember(energy.ENERGY_ID, energy.refs(self.energy))
 
     def _entities(self) -> None:
         """Alles, worauf verwiesen wird, als Objekt anlegen."""
@@ -621,6 +634,8 @@ class Builder:
             for o, v in self.full.items()
             if v["kind"] in (*LOGIC_KINDS, "helper", "dashboard", "integration", "app")
             or o.startswith(("ext:pyscript:", "ext:intent:"))
+            # Selbst Geschriebenes gehört immer ins Buch, auch wenn es niemand benutzt.
+            or v.get("section")
         ]
         seen = set(start)
         while start:
@@ -814,7 +829,7 @@ class Builder:
         if old_baseline and self.memory.version != VERSION:
             # Eine andere Fassung des Hausbuchs liest Integrationen anders aus. Das ist keine
             # Änderung am Haus.
-            parts = ("integration", "app")
+            parts = ("integration", "app", "dashboard")
             old_baseline = {k: v for k, v in old_baseline.items() if v["kind"] not in parts} | {
                 k: v for k, v in new_baseline.items() if v["kind"] in parts
             }
@@ -882,6 +897,13 @@ class Builder:
             },
             "chapters": chapters,
             "objects": {o: lite(v) for o, v in visible.items()},
+            "energy": self._energy(),
+            "yaml": self._yaml_sections(),
+            "sections": {
+                v["section"]: self.snap.integration_names.get(v["section"], v["section"])
+                for v in visible.values()
+                if v.get("section")
+            },
             "areas": self._areas(visible),
             "integrations": integrations,
             "apps": apps,
@@ -908,6 +930,40 @@ class Builder:
             moves,
             rules.moved,
         )
+
+    def _energy(self) -> list[dict[str, Any]]:
+        """Einträge des Energie-Dashboards samt Herkunft jedes Werts."""
+        return [
+            {
+                **source,
+                "rows": [
+                    {**row, "from": energy.lineage(row["id"], self.graph)}
+                    if row["id"] in self.full
+                    else row
+                    for row in source["rows"]
+                ],
+            }
+            for source in self.energy
+        ]
+
+    def _yaml_sections(self) -> list[dict[str, Any]]:
+        """Alle Abschnitte der YAML-Konfiguration, auch die ohne eigene Entitäten."""
+        rows = []
+        for package, part in self.snap.yaml.parts:
+            for key, value in part.items():
+                name = str(key).split(" ", 1)[0]
+                place = ha_internals.node_position(self.snap.config_dir, {key: None})
+                rows.append(
+                    {
+                        "section": scrub_text(name, self.context),
+                        "name": self.snap.integration_names.get(name),
+                        "package": scrub_text(package, self.context) or None,
+                        "file": place[0],
+                        "line": place[1],
+                        "count": len(value) if isinstance(value, (list, Mapping)) else 0,
+                    }
+                )
+        return rows
 
     def _access(self, user: Mapping[str, Any]) -> dict[str, Any]:
         """Wo Zugänge zu finden sind. Werte kommen hier nie vor."""
@@ -963,6 +1019,9 @@ def lite(obj: Mapping[str, Any]) -> dict[str, Any]:
     result = {key: obj[key] for key in _LITE_KEYS}
     if obj.get("missing"):
         result["missing"] = True
+    if section := obj.get("section"):
+        result["section"] = section
+        result["used"] = len({e["from"] for e in obj["edges_in"]})
     return result
 
 

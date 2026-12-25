@@ -27,7 +27,9 @@ class Drafts {
   clear() { this.#map.clear(); this.flush(); }
 }
 
-const NAV = ["home", "rooms", "parts", "access", "lookup", "findings", "changes"];
+const NAV = ["home", "rooms", "automations", "scripts", "helpers", "energy", "yaml", "parts", "lookup", "access", "findings", "changes"];
+/** Zu welchem Reiter eine Objektseite gehört. */
+const HOME_OF = { automation: "automations", script: "scripts", scene: "scripts", helper: "helpers", integration: "parts", app: "parts" };
 
 class HausbuchPanel extends HTMLElement {
   #hass; #route; #narrow = false; #root; #main; #live; #bar; #unsub; #clean = []; #full = new Map(); #timer; #key; #path; #loading; #again = false; #alive = false; #epoch = 0; #old = new Map(); #rev; #want = null; #limit; #count = 0; #conn; #beat; #scrolled;
@@ -366,7 +368,7 @@ class HausbuchPanel extends HTMLElement {
       find.placeholder = t(this.#narrow ? "search" : "search.ph"); find.setAttribute("aria-label", t("search"));
       if (page === "search" ? !find.value : true) { if (this.#root.activeElement !== find) find.value = page === "search" ? rest.join("/") : ""; }
     }
-    const nav = has && h("nav", { "aria-label": t("nav.main") }, NAV.map((n) => app.link(n === "home" ? "/hausbuch" : `/hausbuch/${n}`, { "aria-current": n === page || (n === "parts" && page === "object" && /^(integration|app):/.test(rest.join("/"))) ? "page" : null }, t(`nav.${n}`))));
+    const nav = has && h("nav", { "aria-label": t("nav.main") }, NAV.filter((n) => n !== "energy" || app.book.energy?.length).map((n) => app.link(n === "home" ? "/hausbuch" : `/hausbuch/${n}`, { "aria-current": n === page || (page === "object" && (rest.join("/") === "dashboard:energy" ? "energy" : HOME_OF[app.book.objects[rest.join("/")]?.kind]) === n) ? "page" : null }, t(`nav.${n}`))));
     const menu = h("div", { class: "pop", hidden: true, role: "group", "aria-label": t("actions") },
       h("button", { type: "button", onclick: () => views.askRun(app) }, icon("refresh"), t("run.again")),
       app.link("/hausbuch/print", {}, icon("print"), t("p.title")),
@@ -384,6 +386,9 @@ class HausbuchPanel extends HTMLElement {
       app.link("/hausbuch", { class: "brand" }, t("app")), nav,
       find && h("label", { class: "find" }, icon("search"), find), box].filter(Boolean));
     if (keepFocus) { typed.focus({ preventScroll: true }); }
+    // Auf schmalen Bildschirmen den gewählten Reiter ins Bild holen, ohne die Seite zu rollen
+    const at = nav && nav.querySelector("[aria-current]");
+    if (at) nav.scrollLeft = Math.max(0, at.offsetLeft - nav.offsetLeft - 40);
   }
 
   /** Schmaler Streifen unter der Leiste, solange ein Lauf neben einem vorhandenen Buch läuft. */

@@ -514,6 +514,14 @@ def make(
         },
     )
     _storage(folder, "lovelace.haus_tafel", {"config": _dashboard(templates)})
+    _storage(
+        folder,
+        "energy",
+        {
+            "energy_sources": [{"type": "solar", "stat_energy_from": "sensor.vorlage_3"}],
+            "device_consumption": [{"stat_consumption": "sensor.vorlage_5", "name": "Herd"}],
+        },
+    )
 
 
 if __name__ == "__main__":

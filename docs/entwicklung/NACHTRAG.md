@@ -56,3 +56,12 @@
   vor allem anderen gesetzt und später nicht überschrieben wird. Vorgaben eines Skripts zählen nicht, weil der Aufrufer sie
   überschreiben kann, seine ersten `variables`-Schritte schon. Automationen ohne feste Werte bleiben unverändert.
 - Es wird nie eine Vorlage ausgeführt. Im Zweifel bleibt ein Zweig stehen.
+
+## Listen, Energie und YAML (0.6.0)
+- Reiter Automationen, Skripte (mit Szenen), Helfer, Energie, YAML. Sie lesen nur aus `book.objects`.
+- Objekte aus YAML und Helfer tragen `section` (z. B. `template`, `modbus`, `utility_meter`) und `used` (Zahl der Nutzer).
+  Alles mit `section` steht im Buch, auch ohne Verwendung. `book.sections` übersetzt sie in Integrationsnamen.
+- `book.energy: [{type, name, rows:[{role, id, value, from:{id, kids:[…]}}]}]`: Quellen des Energie-Dashboards mit
+  Herkunft jedes Werts. Unbekannte Arten und Felder erscheinen mit ihrem technischen Namen.
+- `book.yaml: [{section, name, package, file, line, count}]`: alle Abschnitte der YAML-Konfiguration.
+- `steps[].label`: Kurzname einer Nachricht fürs Schaubild.

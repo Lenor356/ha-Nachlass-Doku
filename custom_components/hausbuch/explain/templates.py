@@ -142,7 +142,9 @@ class TemplateReader:
                 except Exception:  # noqa: BLE001 - unlesbare Vorlagen bleiben Code
                     out.append(gap)
                     complete = False
-        return "".join(out), complete
+        text = "".join(out)
+        # Mehrere Lücken hintereinander sagen nicht mehr als eine.
+        return re.sub(rf"{re.escape(gap)}(?:\s*{re.escape(gap)})+", gap, text), complete
 
     # -- Aufbau -------------------------------------------------------------------------------
 
@@ -739,7 +741,13 @@ class TemplateReader:
         if op == "lt":
             return p.t("below", s=subject, b=dative)
         if right.kind != "const":
-            _fail()
+            key = {
+                "gteq": "at_least_like",
+                "lteq": "at_most_like",
+                "eq": "equal_like",
+                "ne": "other_than",
+            }[op]
+            return p.t(key, s=subject, a=nominative)
         key = {
             "gteq": "at_least",
             "lteq": "at_most",
@@ -935,6 +943,16 @@ class TemplateReader:
             ):
                 parts.append(node.arg.value)
                 node = node.node
+            elif (
+                isinstance(node, nodes.Call)
+                and isinstance(node.node, nodes.Getattr)
+                and node.node.attr == "get"
+                and len(node.args) == 1
+                and isinstance(node.args[0], nodes.Const)
+                and isinstance(node.args[0].value, str)
+            ):
+                parts.append(node.args[0].value)
+                node = node.node.node
             elif isinstance(node, nodes.Name):
                 parts.append(node.name)
                 return parts[::-1]
@@ -1003,6 +1021,22 @@ class TemplateReader:
         _fail()
 
     @staticmethod
+    def _is_now(node: nodes.Node) -> bool:
+        """``now()``, auch als Text oder Zeitstempel."""
+        if (
+            isinstance(node, nodes.Call)
+            and isinstance(node.node, nodes.Getattr)
+            and node.node.attr in ("strftime", "isoformat", "timestamp")
+        ):
+            node = node.node.node
+        return (
+            isinstance(node, nodes.Call)
+            and isinstance(node.node, nodes.Name)
+            and node.node.name in ("now", "utcnow")
+            and not node.args
+        )
+
+    @staticmethod
     def _lookup_table(node: nodes.Node) -> nodes.Node | None:
         """Der Schlüssel in ``x[schlüssel]`` oder ``x.get(schlüssel, …)``."""
         if isinstance(node, nodes.Getitem) and isinstance(node.arg, (nodes.Name, nodes.Getattr)):
@@ -1046,6 +1080,8 @@ class TemplateReader:
             _fail()
 
         def word(value: Value) -> str:
+            if isinstance(node, nodes.Add) and value.constant == "add":
+                return value.short[1:-1]  # „a plus b plus c“ braucht keine Klammern
             return p.number(value.constant) if value.kind == "const" else value.short
 
         key = {
@@ -1055,7 +1091,8 @@ class TemplateReader:
             nodes.Div: "v_by",
         }[type(node)]
         phrase = p.t(key, a=word(left), b=word(right))
-        return Value("sum", phrase, phrase, phrase, numeric=True)
+        mark = "add" if isinstance(node, nodes.Add) else None
+        return Value("sum", phrase, phrase, phrase, constant=mark, numeric=True)
 
     def _age(self, left: nodes.Node, right: nodes.Node) -> str | None:
         """``now() - states.x.y.last_changed``, auch mit ``as_timestamp``."""
@@ -1124,6 +1161,16 @@ class TemplateReader:
             return Value(
                 "var", p.t("v_event", x=x), p.t("v_event_dat", x=x), p.t("v_event_short", x=x)
             )
+        if path[:3] == ["trigger", "to_state", "attributes"] and len(path) == 4:
+            p, x = self._p, self._p.quote(path[3])
+            return Value("var", *(p.t(f"v_new_attr{end}", x=x) for end in ("", "_dat", "_short")))
+        if path[:2] == ["trigger", "payload_json"] and len(path) > 2:
+            p, x = self._p, self._p.quote(path[-1])
+            return Value("var", *(p.t(f"v_payload{end}", x=x) for end in ("", "_dat", "_short")))
+        if path == ["trigger", "sentence"]:
+            return self._simple("var", "v_sentence")
+        if path == ["trigger", "entity_id"]:
+            return self._simple("name", "v_trigger_entity")
         if path == ["trigger", "id"]:
             return Value("trigger_id")
         _fail()
@@ -1151,6 +1198,8 @@ class TemplateReader:
                 attribute = self._constant(node.args[1], variables)
                 if self._is_entity(entity) and isinstance(attribute, str):
                     return self._attribute(entity, attribute)
+            elif name == "as_timestamp" and len(node.args) == 1 and self._is_now(node.args[0]):
+                return Value("clock", short=p.t("v_now_short"), constant="now")
             elif name in _PASS_CALLS and node.args:
                 inner = self._value(node.args[0], variables, depth + 1)
                 if inner.kind in ("state", "attr", "trigger", "sum"):
@@ -1167,6 +1216,8 @@ class TemplateReader:
                 pattern = self._constant(node.args[0], variables)
                 if pattern in ("%H:%M", "%H:%M:%S"):
                     return Value("clock", short=p.t("v_now_short"), constant="time")
+        if self._is_now(node):
+            return Value("clock", short=p.t("v_now_short"), constant="now")
         if isinstance(node.node, nodes.Getattr) and node.node.attr == "total_seconds":
             inner = node.node.node
             if isinstance(inner, nodes.Sub):

@@ -221,6 +221,10 @@ async def check_parts(client: Client, book: dict[str, Any]) -> None:
     values = {s["label"]: s["value"] for s in app["about"]["settings"]}
     assert values == {"Kochstufe": "hoch", "zugang": None}, values
     assert "Kocht von allein" in app["summary"], app["summary"]
+    solar = book["energy"][0]["rows"][0]
+    assert solar["from"]["kids"], solar  # Herkunft des Werts bis zur nächsten Entität
+    assert "dashboard:energy" in book["objects"]
+    assert {"template", "input_text"} <= {x["section"] for x in book["yaml"]}, book["yaml"]
     assert book["apps"] == [{"id": "app:x1_zaubertopf", "name": "Zaubertopf", "running": True}]
     check_secrets(json.dumps([part, app], ensure_ascii=False), "parts")
     for item in book["integrations"]:

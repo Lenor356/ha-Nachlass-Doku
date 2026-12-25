@@ -363,6 +363,12 @@ class Phrases:
             total = int(hours) * 3600 + int(minutes) * 60 + int(seconds or 0)
             return self._seconds(total), -1 if sign == "-" else 1
         if isinstance(value, Mapping):
+            given = {k: v for k, v in value.items() if v not in (None, "", 0, "0")}
+            if len(given) == 1 and is_template(next(iter(given.values()))):
+                unit, template = next(iter(given.items()))
+                described = self.reader.value(template)
+                if unit in self.x.UNITS and described:
+                    return self.t("period_by", x=described, u=self.x.UNITS[unit][1]), 1
             amounts: dict[str, float] = {}
             for unit in ("weeks", *self.x.UNITS):
                 raw = value.get(unit)
@@ -2007,6 +2013,13 @@ class _Explainer(Phrases):
                 "kind": kind or self._kind(phase, data),
             }
         )
+        if self.steps[-1]["kind"] == "message":
+            # Kurzer Name fürs Schaubild
+            inner = _mapping(data.get("data"))
+            for key in ("title", "message"):
+                if isinstance(text := inner.get(key), str) and text and not is_template(text):
+                    self.steps[-1]["label"] = " ".join(text.split())[:90]
+                    break
 
     def _kind(self, phase: str, data: Mapping[str, Any]) -> str:
         """Art des Schritts für das Ablaufbild."""
@@ -2724,8 +2737,11 @@ class _Explainer(Phrases):
         """Ein Satz, wozu der Helfer da ist."""
         entity = str(obj.get("id") or config.get("entity_id") or "")
         kind = entity.split(".")[0]
+        section = str(obj.get("section") or "")
         platform = str(
-            self._first(config, "platform", "helper_type", "domain", "integration")
+            (config.get("platform") if f"h_{config.get('platform')}" in self.x.TEXT else None)
+            or (section if f"h_{section}" in self.x.TEXT else None)
+            or self._first(config, "platform", "helper_type", "domain", "integration")
             or _mapping(obj.get("source")).get("platform")
             or obj.get("platform")
             or ""
@@ -2771,6 +2787,21 @@ class _Explainer(Phrases):
         own = [item for item in _csv(source) if item != entity]
         members = self.join([self.entity(x) for x in own], "and", MAX_LIST)
         subject = members or self.t("h_source_unknown")
+        if kind == "utility_meter" and members and config.get("cycle") in self.x.CYCLES:
+            cycle = self.x.CYCLES[config["cycle"]]
+            return self.t("h_utility_meter_cycle", s=subject, c=cycle)
+        if kind == "min_max" and members and config.get("type") in self.x.COMBINED:
+            return self.t("h_min_max_type", s=subject, k=self.x.COMBINED[config["type"]])
+        if kind == "group" and members and config.get("type") in self.x.COMBINED:
+            return self.t("h_min_max_type", s=subject, k=self.x.COMBINED[config["type"]])
+        if kind == "history_stats" and members and config.get("state") is not None:
+            states = [self.state_name(own[0], x) for x in _as_list(config["state"])]
+            key = "h_history_count" if config.get("type") == "count" else "h_history_time"
+            return self.t(key, s=subject, x=self.join(states, "or"))
+        if kind == "statistics" and members:
+            duration, _ = self.period(config.get("max_age"))
+            if duration:
+                return self.t("h_statistics_age", s=subject, d=duration)
         if kind == "input_number":
             low, high = config.get("min"), config.get("max")
             if _is_number(low) and _is_number(high):
@@ -2821,6 +2852,66 @@ class _Explainer(Phrases):
             return self.t(key, s=subject)
         return self.t("h_other", x=self.tech(kind or "?"))
 
+    def yaml_entity(self, obj: Mapping[str, Any], config: Mapping[str, Any]) -> str:
+        """Was eine in YAML angelegte Entität tut, aus ihrer Konfiguration."""
+        section = str(obj.get("section"))
+        platform = str(config.get("platform") or section)
+        if platform == "template" or f"h_{platform}" in self.x.TEXT:
+            text = self.helper({**obj, "section": platform}, config)
+            triggers = self._flat_triggers(self._first(config, "triggers", "trigger"))
+            if platform == "template" and triggers:
+                self.short = True
+                when = self._triggers_phrase(triggers)
+                self.short = False
+                text = f"{text} {self.t('y_recalculated', t=when)}"
+            return text
+        unit = config.get("unit_of_measurement")
+        parts: list[str] = []
+        if platform == "modbus" and config.get("address") is not None:
+            text = self.t(
+                "y_modbus_write"
+                if "command_on" in config or "write_type" in config
+                else "y_modbus",
+                x=str(config["address"]),
+            )
+            if hub := config.get("hub"):
+                parts.append(self.t("y_hub", x=self.tech(hub)))
+            if kind := config.get("data_type"):
+                parts.append(self.tech(kind))
+            if _is_number(scale := config.get("scale")) and scale != 1:
+                parts.append(self.t("y_scale", n=self.number(scale)))
+            if "command_on" in config and "command_off" in config:
+                on, off = (self.plain_value(config[f"command_{x}"]) for x in ("on", "off"))
+                parts.append(self.t("y_commands", a=on, b=off))
+            every, _ = self.period(config.get("scan_interval"))
+            if every:
+                parts.append(self.t("y_every", d=every))
+        elif platform == "knx":
+            text = self.t("y_knx")
+            for key, value in config.items():
+                name = str(key)
+                if not name.endswith("address") or not value:
+                    continue
+                label = self.x.KNX.get(name) or name.removesuffix("_address").replace("_", " ")
+                shown = ", ".join(str(x) for x in _as_list(value) if not isinstance(x, Mapping))
+                if shown:
+                    parts.append(f"{label} {shown}")
+        elif platform == "mqtt":
+            text = self.t("y_mqtt")
+            for key, value in config.items():
+                if str(key).endswith("topic") and isinstance(value, str):
+                    label = str(key).removesuffix("topic").strip("_").replace("_", " ")
+                    parts.append(f"{label} {self.tech(value)}".strip())
+        else:
+            source = self._first(config, "resource", "command", "query", "value_template")
+            text = self.t("y_other", x=self.tech(section))
+            if isinstance(source, str) and not is_template(source):
+                parts.append(self.tech(source))
+        if isinstance(unit, str) and unit:
+            parts.append(self.t("y_unit", x=unit))
+        shown = "; ".join(parts[:8])
+        return f"{text}: {shown}." if shown else f"{text}."
+
     def _template_helper(self, config: Mapping[str, Any]) -> str:
         template = self._first(config, "state", "value_template", "state_template")
         if isinstance(template, str):
@@ -2860,6 +2951,8 @@ def explain_object(obj: dict, names: dict[str, str], language: str) -> dict:
             summary = explainer.scene(config)
         elif kind == "helper":
             summary = explainer.helper(obj, config)
+        elif kind == "entity" and obj.get("section"):
+            summary = explainer.yaml_entity(obj, config)
         else:
             label = explainer.x.KINDS.get(kind, "")
             name = explainer.quote(obj.get("name") or obj.get("id") or "?")

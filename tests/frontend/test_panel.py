@@ -18,6 +18,14 @@ const t=[...e.childNodes].filter(n=>n.nodeType===3&&n.data.trim()).map(n=>n.data
 const a=lum(f),c=lum(b),r=(Math.max(a,c)+.05)/(Math.min(a,c)+.05);if(r<4.5)bad.push([t.slice(0,40),e.className,Math.round(r*100)/100])}return bad.slice(0,8)}"""
 
 
+def page_has(page_for, view, selector, count):
+    page = page_for(f"path={view}")
+    page.wait_for_selector(".flow .node")
+    found = page.locator(selector).count()
+    page.close()
+    return found == count
+
+
 def extra(page_for):
     """Gleichzeitige Bearbeitung, Neustart, eigene Texte, Leseposition, Sprache."""
     # Grund ändern, Konflikt, beide zusammenführen, löschen
@@ -411,6 +419,42 @@ def run():
         assert "probe_8" in names and "switch.probe_5" in names
         page.close()
 
+        # Uhrzeit und Nachricht stehen im Schaubild, ein Sammelkasten zeigt seinen Inhalt
+        assert page_has(page_for, "/object/automation.alles_aus", ".flow .k-trigger", 1)
+        assert page_has(page_for, "/object/automation.alles_aus", ".flow .k-message", 1)
+        page = page_for("path=/object/automation.alles_aus")
+        page.locator(".flow .go").first.click()
+        assert page.locator("dialog li").count() == 9
+        page.close()
+
+        # Eigene Listen: filtern, ordnen, Energie und YAML
+        page = page_for("path=/automations")
+        full = page.locator(".listing li").count()
+        assert full > 5
+        page.locator("[data-k=li-q]").fill("zirkulation")
+        page.wait_for_timeout(300)
+        assert page.locator(".listing li").count() == 1
+        page.locator("[data-k=li-q]").fill("")
+        page.locator("[data-k=li-group]").select_option("room")
+        page.wait_for_timeout(300)
+        assert page.locator(".listing li").count() == full
+        assert "Flur" in page.locator(".listing h2").all_text_contents().__str__()
+        page.close()
+        page = page_for("path=/helpers")
+        page.locator("[data-k=li-show]").select_option("unused")
+        assert "PV heute" in page.locator(".listing").inner_text()
+        page.close()
+        page = page_for("path=/energy")
+        words = page.locator("main").inner_text()
+        assert "PV Summe" in words and "0.32" in words and "neue art" in words
+        assert page.locator(".tree .tree").count() == 2
+        page.close()
+        page = page_for("path=/yaml")
+        page.locator("details.room", has_text="templates.yaml").locator("summary").click()
+        page.wait_for_selector("details[open] .results li")
+        assert "PV Summe" in page.locator("details[open]").inner_text()
+        page.close()
+
         # Räume: was hierher gehört und was nur hierher wirkt, mit Grund
         page = page_for("path=/rooms/flur")
         also = page.locator("details.room[open] .also").inner_text()
@@ -486,6 +530,10 @@ def run():
                 "/questions",
                 "/access",
                 "/search/licht",
+                "/automations",
+                "/helpers",
+                "/energy",
+                "/yaml",
             ):
                 page = page_for(f"path={view}{dark}")
                 bad = page.evaluate(CONTRAST)
@@ -503,6 +551,10 @@ def run():
             "/questions",
             "/lookup",
             "/rooms/bad",
+            "/automations",
+            "/helpers",
+            "/energy",
+            "/yaml",
         ):
             ms = page.evaluate(
                 "async v=>{const t=performance.now();history.pushState(null,'','/hausbuch'+v);dispatchEvent(new Event('location-changed'));return performance.now()-t}",
