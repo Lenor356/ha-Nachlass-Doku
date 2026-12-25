@@ -478,7 +478,7 @@ function emergency(app) {
   const down = book.findings.filter((f) => !f.ignored && ["app_down", "source_down"].includes(f.rule));
   const missing = e.own.filter((x) => !x.text).length;
   return h("div", { class: "emergency" }, head(t("nav.emergency"), t("em.lead")),
-    h("div", { class: "row" }, app.link("/hausbuch/print", { class: "btn main" }, icon("print"), t("p.title")), app.link("/hausbuch/access", { class: "btn" }, t("em.keys"))),
+    h("div", { class: "row" }, button(t("em.print"), async () => (await import(`./print.js${new URL(import.meta.url).search}`)).printEmergency(app), "main", "print"), app.link("/hausbuch/access", { class: "btn" }, t("em.keys"))),
     down.length > 0 && h("section", {}, h("h2", {}, t("em.now")), h("ul", { class: "brief" }, down.map((f) => h("li", { class: "s-warning" }, icon("warn", "sev"), app.link("/hausbuch/findings", {}, f.title))))),
     h("section", {}, h("h2", {}, t("em.steps")), h("p", { class: "sub" }, t("em.steps_t")), h("ol", { class: "todo" }, e.steps.map((x) => h("li", {}, x)))),
     h("section", {}, h("h2", {}, t("em.own")), h("p", { class: "sub" }, t("em.own_t")),

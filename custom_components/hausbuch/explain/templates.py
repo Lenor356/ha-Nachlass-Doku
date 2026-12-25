@@ -7,7 +7,7 @@ Die Vorlage wird mit Jinjas eigenem Parser zerlegt und nie ausgeführt. Was nich
 from __future__ import annotations
 
 import contextlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 import re
 from typing import TYPE_CHECKING, Any, NoReturn
@@ -69,6 +69,8 @@ class Value:
     entity: str = ""
     constant: Any = None
     numeric: bool = False
+    spare: Any = None  # Zahl, die ohne Messwert gilt: ``float(0)``
+    cut: str = ""  # „int“ oder „round“: Nachkommastellen fallen vor dem Vergleich weg
 
 
 def is_template(value: Any) -> bool:
@@ -143,6 +145,9 @@ class TemplateReader:
                     out.append(shown)
                     continue
             if not isinstance(node, nodes.Output):
+                for inner in node.find_all(nodes.Assign):
+                    if isinstance(inner.target, nodes.Name):
+                        variables[inner.target.name] = nodes.Name("?", "load")
                 out.append(gap)
                 complete = False
                 continue
@@ -255,9 +260,9 @@ class TemplateReader:
             return parts[0]
         text = parts[0].data.strip()
         fixed: Any = {"True": True, "False": False}.get(text, text)
-        if re.fullmatch(r"-?\d+", text):
+        if re.fullmatch(r"-?(0|[1-9]\d*)", text):
             fixed = int(text)
-        elif re.fullmatch(r"-?\d+\.\d+", text):
+        elif re.fullmatch(r"-?(0|[1-9]\d*)\.\d+", text):
             fixed = float(text)
         return nodes.Const(fixed)
 
@@ -661,6 +666,8 @@ class TemplateReader:
         _fail()
 
     def _var_holds(self, value: Value, negate: bool, spare: bool) -> str:
+        if value.constant == "match":
+            _fail()  # Fast jeder nachgeschlagene Wert gilt als „ja“.
         key = ("var_off_given" if negate else "var_on_missing") if spare else None
         return self._p.t(key or ("var_false" if negate else "var_true"), s=value.nominative)
 
@@ -683,9 +690,10 @@ class TemplateReader:
         if self._path(node.node) == ["wait", "trigger"]:
             return p.t("wait_none" if missing else "wait_some")
         if said := self._never_ran(node.node, missing, variables):
-            return said
+            # ``None`` ist auch „definiert“: Das sagt nichts darüber, ob es einen Wert gibt.
+            return said if node.name == "none" else _fail()
         value = self._value(node.node, variables, depth + 1)
-        if value.kind not in ("var", "attr"):
+        if value.kind != "var" and (value.kind != "attr" or node.name == "defined"):
             _fail()
         return p.t("var_missing" if missing else "var_given", s=value.nominative)
 
@@ -875,8 +883,9 @@ class TemplateReader:
         as_number = left.numeric and left.kind not in ("attr", "var")
         if left.kind == "var" and right.kind == "const" and op in ("eq", "ne"):
             if isinstance(right.constant, bool):
-                yes = right.constant == (op == "eq")
-                return p.t("var_true" if yes else "var_false", s=left.nominative)
+                # ``x == true`` verlangt genau „ja“, der Text „on“ genügt nicht.
+                key = "attr_is" if op == "eq" else "attr_is_not"
+                return p.t(key, s=left.nominative, x=p.plain_value(right.constant))
             if right.constant in ([], "", None):
                 empty = "var_missing" if right.constant is None else "var_empty"
                 full = "var_given" if right.constant is None else "var_filled"
@@ -894,7 +903,7 @@ class TemplateReader:
                 flat = list(dict.fromkeys(flat))
                 if not flat or not all(isinstance(x, (str, int, float)) for x in flat):
                     _fail()
-                shown = [p.plain_value(x) for x in flat]
+                shown = [p.text_value(x) for x in flat]
                 if op == "notin":
                     return p.none_of("attr_is", left.nominative, shown)
                 return p.t("attr_is", s=left.nominative, x=p.join(shown, "or"))
@@ -905,18 +914,45 @@ class TemplateReader:
             if op not in ("eq", "ne") or as_number:
                 _fail()
             return self._matches(left, [right.constant], op == "ne")
+        return self._number_clause(left, op, right)
+
+    def _number_clause(self, left: Value, op: str, right: Value) -> str:
+        """Vergleich zweier Zahlen in Worten."""
+        p = self._p
         # Ab hier Zahlen. Ein Vergleich von Text mit Zahl wäre in HA immer falsch: nicht schönreden.
         if not left.numeric or left.kind in ("name", "trigger_id"):
             _fail()
+        subject = left.nominative
         if right.kind == "const":
             if not self._is_number(right.constant):
                 _fail()
-            nominative = dative = p.number(right.constant)
+            if left.kind in ("state", "attr") and self._is_number(left.spare):
+                holds = {
+                    "gt": left.spare > right.constant,
+                    "gteq": left.spare >= right.constant,
+                    "lt": left.spare < right.constant,
+                    "lteq": left.spare <= right.constant,
+                    "eq": left.spare == right.constant,
+                    "ne": left.spare != right.constant,
+                }.get(op)
+                if holds:
+                    # Ohne Messwert ist die Bedingung ebenfalls erfüllt, das überrascht viele.
+                    plain = replace(left, spare=None)
+                    clause = self._number_clause(plain, op, right)
+                    return p.t("or_no_value", x=clause)
+            number = right.constant
+            if left.cut == "int" and op in ("gt", "lteq") and type(number) is int and number >= 0:
+                # 20,7 wird zu 20 gekürzt: „über 20“ heißt dann „mindestens 21“.
+                number, op = number + 1, {"gt": "gteq", "lteq": "lt"}[op]
+            elif left.cut and not (
+                left.cut == "int" and type(number) is int and op in ("gteq", "lt") and number > 0
+            ):
+                subject = p.t("v_cut" if left.cut == "int" else "v_rounded", x=left.nominative)
+            nominative = dative = p.number(number)
         elif right.numeric:
             nominative, dative = right.nominative, right.dative
         else:
             _fail()
-        subject = left.nominative
         if op == "gt":
             return p.t("above", s=subject, a=dative)
         if op == "lt":
@@ -1088,7 +1124,7 @@ class TemplateReader:
         if left.kind in ("attr", "trigger", "var"):
             # Nur Zustände haben eine Übersetzung. Die Taste „off“ heißt wirklich so.
             state = left.kind == "trigger"
-            names = [p.state_name("", x) if state else p.plain_value(x) for x in wanted]
+            names = [p.state_name("", x) if state else p.text_value(x) for x in wanted]
             if negate:
                 return p.none_of("attr_is", left.nominative, names)
             return p.t("attr_is", s=left.nominative, x=p.join(names, "or"))
@@ -1175,7 +1211,7 @@ class TemplateReader:
                 return self._describe(node.expr1 if fixed else node.expr2, variables, depth + 1)
             first = self._describe(node.expr1, variables, depth + 1)
             if isinstance(node.expr1, nodes.CondExpr) and self._verdict(node.expr1.test, 0) is None:
-                first = f"({first})"  # sonst gehört das „sonst“ zur falschen Auswahl
+                first = f"({first})"  # Sonst gehört das „sonst“ scheinbar zur äußeren Wahl.
             return p.t(
                 "v_choice",
                 a=first,
@@ -1315,13 +1351,19 @@ class TemplateReader:
         if isinstance(node, nodes.Filter) and node.node is not None:
             inner = self._value(node.node, variables, depth + 1)
             if node.name == "abs" and inner.numeric and inner.kind not in ("const", "clock"):
-                words = (inner.nominative, inner.dative, inner.short)
-                return Value("sum", *(self._p.t("v_abs", x=x) for x in words), numeric=True)
+                text = self._p.t("v_abs", x=self._enclosed(inner))
+                return Value("sum", text, text, text, constant="fn", numeric=True)
             if node.name in _PASS_FILTERS:
                 if node.name in ("float", "int", "round"):
                     if inner.kind in ("clock", "const", "name", "trigger_id"):
                         _fail()
-                    return self._as_number(inner)
+                    return self._as_number(
+                        inner,
+                        "" if node.name == "float" else node.name,
+                        self._spare_number(node.args, 0, variables)
+                        if node.name != "round"
+                        else None,
+                    )
                 return inner
             if node.name in _CASE_FILTERS and inner.kind in (
                 "state",
@@ -1353,6 +1395,7 @@ class TemplateReader:
                 p.t("v_match", x=value.dative) + shown,
                 p.t("v_match_dat", x=value.dative) + shown,
                 p.t("v_match_short", x=value.short.strip("[]") + shown),
+                constant="match",
             )
         path = self._path(node)
         if path is not None:
@@ -1369,9 +1412,14 @@ class TemplateReader:
         values = [self._value(x, variables, depth + 1) for x in items]
         if len(values) < 2 or not all(v.numeric and v.kind not in ("clock", "age") for v in values):
             _fail()
-        words = [p.number(v.constant) if v.kind == "const" else v.short for v in values]
+        words = [p.number(v.constant) if v.kind == "const" else self._enclosed(v) for v in values]
         text = p.t(f"v_{name}" + ("" if len(values) == 2 else "_many"), x=p.join(words))
-        return Value("sum", text, text, text, constant="extreme", numeric=True)
+        return Value("sum", text, text, text, constant="fn", numeric=True)
+
+    @staticmethod
+    def _enclosed(value: Value) -> str:
+        """„der größere Wert von a und b“ braucht Klammern, bevor weitergerechnet wird."""
+        return f"({value.short})" if value.constant == "fn" else value.short
 
     def _pairs_of(self, node: nodes.Node, variables: dict[str, nodes.Node]) -> str:
         """Die Liste hinter ``{"a": 1}[x]`` ausschreiben, wenn sie kurz und fest ist."""
@@ -1446,7 +1494,7 @@ class TemplateReader:
         return None
 
     @staticmethod
-    def _as_number(value: Value) -> Value:
+    def _as_number(value: Value, cut: str = "", spare: Any = None) -> Value:
         return Value(
             value.kind,
             value.nominative,
@@ -1455,7 +1503,20 @@ class TemplateReader:
             value.entity,
             value.constant,
             True,
+            value.spare if spare is None else spare,
+            cut or value.cut,
         )
+
+    def _spare_number(
+        self, args: list[nodes.Node], at: int, variables: dict[str, nodes.Node]
+    ) -> Any:
+        """Fester Ersatzwert von ``float(0)``, falls es einen gibt."""
+        if len(args) <= at:
+            return None
+        with contextlib.suppress(Unsupported):
+            value = self._constant(args[at], variables)
+            return value if self._is_number(value) else None
+        return None
 
     def _arithmetic(
         self, node: nodes.BinExpr, variables: dict[str, nodes.Node], depth: int
@@ -1473,11 +1534,9 @@ class TemplateReader:
             _fail()
 
         def word(value: Value) -> str:
-            if value.constant == "extreme":
-                return f"({value.short})"
             if isinstance(node, nodes.Add) and value.constant == "add":
                 return value.short[1:-1]  # „a plus b plus c“ braucht keine Klammern
-            return p.number(value.constant) if value.kind == "const" else value.short
+            return p.number(value.constant) if value.kind == "const" else self._enclosed(value)
 
         key = {
             nodes.Add: "v_plus",
@@ -1598,7 +1657,11 @@ class TemplateReader:
             elif name in _PASS_CALLS and node.args:
                 inner = self._value(node.args[0], variables, depth + 1)
                 if inner.kind in ("state", "attr", "trigger", "sum"):
-                    return self._as_number(inner)
+                    return self._as_number(
+                        inner,
+                        "int" if name == "int" else "",
+                        self._spare_number(node.args, 1, variables),
+                    )
             elif name in ("max", "min") and len(node.args) > 1:
                 return self._extreme(name, node.args, variables, depth)
             elif name == "now" and not node.args:

@@ -113,8 +113,12 @@ _TEXTS = {
         "If there is no answer, open {url}. This plain page shows whether the base system is still running.",
     ),
     "restart": (
-        "Das Gerät neu starten: einmal kurz auf den Einschaltknopf drücken, warten, bis es aus ist, und wieder einschalten. Den Stecker nur ziehen, wenn sonst nichts hilft. Danach zehn Minuten Zeit geben.",
-        "Restart the device: press the power button once, wait until it is off, then switch it on again. Pull the plug only if nothing else helps. Then allow ten minutes.",
+        "Das Gerät neu starten: einmal kurz auf den Einschaltknopf drücken, warten, bis es aus ist, und wieder einschalten. Hat es keinen Knopf oder reagiert es nicht, den Stecker ziehen, zehn Sekunden warten und wieder einstecken. Danach zehn Minuten Zeit geben.",
+        "Restart the device: press the power button once, wait until it is off, then switch it on again. If it has no button or does not react, pull the plug, wait ten seconds and plug it in again. Then allow ten minutes.",
+    ),
+    "restart_part": (
+        "Laufen auf dem Gerät noch andere Dinge, etwa auf einem NAS oder Server, zuerst nur den Container oder die virtuelle Maschine von Home Assistant neu starten.",
+        "If the device also runs other things, such as a NAS or server, first restart only the container or virtual machine of Home Assistant.",
     ),
     "restore": (
         "Hilft auch das nicht, Home Assistant neu installieren und beim ersten Start die Wiederherstellung aus einer Sicherung wählen.",
@@ -133,12 +137,17 @@ _TEXTS = {
     "f.places": ("Sicherungen liegen bei", "Backups are stored at"),
     "f.key": ("Notfallschlüssel nötig", "Emergency key needed"),
     "none": (
-        "Keine gefunden. Ohne Sicherung lässt sich die Anlage nicht wiederherstellen.",
-        "None found. Without a backup the system cannot be restored.",
+        "Keine. Sicherungen von Hand, über eine App oder ein eigenes Skript sieht das Hausbuch nicht. Gibt es auch dort keine, lässt sich die Anlage nicht wiederherstellen.",
+        "None. Backups made by hand, by an app or by your own script are not visible here. If there are none there either, the system cannot be restored.",
     ),
     "old": ("{date}, also vor {days} Tagen", "{date}, {days} days ago"),
     "yes": ("ja, die Sicherungen sind verschlüsselt", "yes, the backups are encrypted"),
     "no": ("nein, die Sicherungen sind nicht verschlüsselt", "no, the backups are not encrypted"),
+    "share": ("Netzwerkspeicher „{x}“", "network storage “{x}”"),
+    "only_local": (
+        "{x}. Geht das Gerät kaputt, sind sie mit verloren",
+        "{x}. If the device breaks, they are lost too",
+    ),
     "local": ("auf dem Gerät selbst", "on the device itself"),
 }
 # Ab so vielen Tagen fällt eine alte Sicherung auf.
@@ -193,6 +202,8 @@ def page(
     steps = [t("open", url=inside) if inside else t("open_any"), t("power")]
     if supervised and (ip := system.get("ip")):
         steps.append(t("observer", url=f"http://{ip}:4357"))
+    if kind and not supervised:
+        steps.append(t("restart_part"))
     steps.append(t("restart"))
     encrypted = backup.get("encrypted") if isinstance(backup, Mapping) else None
     steps.append(t("restore") + (f" {t('restore_key')}" if encrypted else ""))
@@ -221,8 +232,15 @@ def page(
         for agent in backup.get("agents") or ():
             domain, _, title = str(agent).partition(".")
             here = domain in ("hassio", "backup") and title == "local"
-            places.append(t("local") if here else names.get(domain, domain))
-        fact("places", ", ".join(dict.fromkeys(places)))
+            if here:
+                places.append(t("local"))
+            elif domain == "hassio":
+                places.append(t("share", x=title))
+            else:
+                places.append(names.get(domain, domain))
+        alone = set(places) == {t("local")}
+        shown = ", ".join(dict.fromkeys(places))
+        fact("places", t("only_local", x=shown) if alone else shown, alone)
         if encrypted is not None and last:
             fact("key", t("yes" if encrypted else "no"))
     return {"steps": steps, "facts": facts, "own": own(user, language)}

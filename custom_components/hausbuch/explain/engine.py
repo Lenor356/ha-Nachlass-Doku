@@ -351,6 +351,12 @@ class Phrases:
             return self.t("template_gap")
         return self.tech(value)
 
+    def text_value(self, value: Any) -> str:
+        """Verglichener Wert. Der Text „5“ ist in Vorlagen etwas anderes als die Zahl 5."""
+        if isinstance(value, str) and re.fullmatch(r"\s*-?\d+(\.\d+)?\s*", value):
+            return self.t("as_text", x=value.strip())
+        return self.plain_value(value)
+
     def template_value(self, template: str) -> str:
         """Berechneter Wert; Freitext mit Lücken; sonst Code."""
         self.reader.partial = False
@@ -3560,6 +3566,8 @@ def _steered(members: list[Mapping[str, Any]], objects: Mapping[str, Any], phras
     """Was die Abläufe eines Themas schalten, das Häufigste zuerst."""
     found: dict[str, set[str]] = {}
     for member in members:
+        if _is_off(member):
+            continue
         for edge in map(_mapping, _as_list(member.get("edges_out"))):
             target = str(edge.get("to") or "")
             domain = target.partition(".")[0]

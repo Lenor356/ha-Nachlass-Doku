@@ -13,7 +13,7 @@ function sheet(app, full, loaded) {
   return h("div", { class: "paper" },
     h("section", { class: "title" }, picture({ dark: false }), h("h1", {}, book.meta.location ? t("home.title", { name: book.meta.location }) : t("home.title0")), book.overview?.text ? prose(app, book.overview) : h("p", {}, t("home.lead")), h("p", { class: "small" }, t("cov.when", { date: t.date(book.meta.created), v: book.meta.ha_version, s: Math.max(.1, Math.round((book.meta.duration_ms || 0) / 100) / 10) }))),
     emergency(app),
-    h("section", { class: "toc" }, h("h2", {}, t("p.contents")), h("ol", {}, book.chapters.map((c) => h("li", {}, c.title)), book.energy?.length > 0 && h("li", {}, t("nav.energy")), yamlItems(book).length > 0 && h("li", {}, t("nav.yaml")), h("li", {}, t("pt.title")), book.access && h("li", {}, t("nav.access"))),
+    h("section", { class: "toc" }, h("h2", {}, t("p.contents")), h("ol", {}, book.emergency && h("li", {}, t("nav.emergency")), book.chapters.map((c) => h("li", {}, c.title)), book.energy?.length > 0 && h("li", {}, t("nav.energy")), yamlItems(book).length > 0 && h("li", {}, t("nav.yaml")), h("li", {}, t("pt.title")), book.access && h("li", {}, t("nav.access"))),
       h("dl", {}, ["rule", "owner", "ai", "ai_guess"].map((o) => [h("dt", {}, origin(app, o)), h("dd", {}, t(`origin.${o}_t`))]))),
     book.chapters.map((c) => {
       const objs = c.objects.map((id) => book.objects[id]).filter(Boolean);
@@ -78,6 +78,29 @@ function keys(app) {
     h("p", { class: "small" }, t("ac.apps")));
 }
 
+/** Eigenen Rahmen füllen und drucken. */
+async function paper(app, make) {
+  const { t, book } = app;
+  const frame = h("iframe", { "aria-hidden": "true", tabindex: "-1", title: t("p.preview") });
+  frame.style.cssText = "position:fixed;left:-9999px;top:0;width:794px;height:1123px;border:0";
+  document.body.append(frame);
+  const doc = frame.contentDocument;
+  doc.title = `${t("app")} ${book.meta.location || ""} ${String(book.meta.created).slice(0, 10)}`.trim();
+  doc.documentElement.lang = t.lang;
+  doc.head.append(h("style", {}, PRINT + FLOW));
+  doc.body.append(make());
+  await Promise.all([...doc.images].map((i) => i.decode().catch(() => {})));
+  if (!frame.contentWindow?.print) { app.toast(t("p.fail"), true); frame.remove(); return; }
+  const title = document.title;
+  document.title = doc.title;
+  const end = () => { document.title = title; setTimeout(() => frame.remove(), 500); };
+  frame.contentWindow.addEventListener("afterprint", end, { once: true });
+  try { frame.contentWindow.focus(); frame.contentWindow.print(); } catch { app.toast(t("p.fail"), true); end(); }
+}
+
+/** Nur die Notfallseite: zwei Blätter, die neben den Sicherungskasten passen. */
+export const printEmergency = (app) => paper(app, () => h("div", { class: "paper" }, emergency(app)));
+
 export function printView(app) {
   const { t, book } = app;
   const opt = (app.ui.print ??= { size: "short", level: "owner" });
@@ -95,21 +118,7 @@ export function printView(app) {
     if (off) return;
     note.textContent = bad ? t("p.unfinished", { n: bad }) : "";
     go.disabled = false;
-    const frame = h("iframe", { "aria-hidden": "true", tabindex: "-1", title: t("p.preview") });
-    frame.style.cssText = "position:fixed;left:-9999px;top:0;width:794px;height:1123px;border:0";
-    document.body.append(frame);
-    const doc = frame.contentDocument;
-    doc.title = `${t("app")} ${book.meta.location || ""} ${String(book.meta.created).slice(0, 10)}`.trim();
-    doc.documentElement.lang = t.lang;
-    doc.head.append(h("style", {}, PRINT + FLOW));
-    doc.body.append(sheet(app, opt.size === "full", loaded));
-    await Promise.all([...doc.images].map((i) => i.decode().catch(() => {})));
-    if (!frame.contentWindow?.print) { app.toast(t("p.fail"), true); frame.remove(); return; }
-    const title = document.title;
-    document.title = doc.title;
-    const end = () => { document.title = title; setTimeout(() => frame.remove(), 500); };
-    frame.contentWindow.addEventListener("afterprint", end, { once: true });
-    try { frame.contentWindow.focus(); frame.contentWindow.print(); } catch { app.toast(t("p.fail"), true); end(); }
+    await paper(app, () => sheet(app, opt.size === "full", loaded));
   }, "main", "print");
 
   const file = (format, label) => button(t(label), async (e) => {

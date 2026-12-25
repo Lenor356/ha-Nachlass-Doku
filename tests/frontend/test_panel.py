@@ -138,6 +138,12 @@ def extra(page_for):
     page.locator("dialog .btn.main").click()
     page.wait_for_timeout(400)
     assert "Heizung prüfen" in page.locator("main").inner_text()
+    page.get_by_role("button", name="Diese Seite drucken").click()
+    page.wait_for_timeout(500)
+    printed = page.evaluate(
+        "document.querySelector('iframe[title]')?.contentDocument.body.innerText"
+    )
+    assert printed is None or ("Heizung prüfen" in printed and "Themen" not in printed)
     page.close()
     page = page_for("path=")
     assert "2 Angaben für den Notfall" in page.locator("main").inner_text()

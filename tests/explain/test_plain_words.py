@@ -311,3 +311,29 @@ def test_rest_of_a_table_is_never_hidden() -> None:
     call = {"action": "script.z", "data": {"wert": table}}
     step = explain("script", fields={"m": {}}, sequence=[call])["steps"][-1]
     assert "sonst […]" in step["text"] and step["code"]
+
+
+@pytest.mark.parametrize(
+    ("template", "expected"),
+    [
+        ("{{ state_attr('sensor.t', 'a') == '5' }}", "„5“ (als Text)"),
+        ("{{ states('sensor.t') | int > 20 }}", "mindestens 21"),
+        ("{{ states('sensor.t') | round == 20 }}", "(gerundet)"),
+        ("{{ states('sensor.t') | float(0) < 5 }}", "unter 5 liegt (oder kein Wert da ist)"),
+    ],
+)
+def test_small_differences_that_matter(template: str, expected: str) -> None:
+    where = [{"condition": "template", "value_template": template}]
+    assert expected in texts(triggers=WHEN, conditions=where, actions=[ON])[1]
+
+
+def test_no_hint_when_the_spare_value_does_not_matter() -> None:
+    where = [{"condition": "template", "value_template": "{{ states('sensor.t')|float(0) > 5 }}"}]
+    assert "kein Wert" not in texts(triggers=WHEN, conditions=where, actions=[ON])[1]
+
+
+def test_defined_is_not_the_same_as_having_a_value() -> None:
+    template = "{{ trigger.from_state is defined }}"
+    where = [{"condition": "template", "value_template": template}]
+    step = explain(triggers=WHEN, conditions=where, actions=[ON])["steps"][1]
+    assert step["code"] and "vorher" not in step["text"]

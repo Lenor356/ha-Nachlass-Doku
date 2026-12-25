@@ -452,7 +452,10 @@ class _Document:
         add(("h", 2, self.label("emergency"), "emergency"))
         for item in page["own"]:
             line: Line = [Strong(f"{item['question']} ")]
-            line.append(" ".join(item["text"].split()) or f"({self.label('emergency.empty')})")
+            line.append(
+                "; ".join(x.strip() for x in item["text"].splitlines() if x.strip())
+                or f"({self.label('emergency.empty')})"
+            )
             add(("p", line))
         add(("h", 3, self.label("emergency.steps"), ""))
         add(("list", [[f"{n}. {text}"] for n, text in enumerate(page["steps"], 1)]))

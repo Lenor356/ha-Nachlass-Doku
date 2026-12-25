@@ -387,7 +387,11 @@ async def system_facts(hass: HomeAssistant) -> dict[str, Any]:
         _LOGGER.debug("Art der Installation unbekannt: %s", type(err).__name__)
     try:
         api = hass.config.api
-        if api is not None:
+        # Im Container ohne Host-Netz ist das eine interne Adresse, die im Haus niemand erreicht.
+        inner = facts.get("type") == "Home Assistant Container" and re.match(
+            r"172\.(1[6-9]|2\d|3[01])\.", str(getattr(api, "local_ip", ""))
+        )
+        if api is not None and not inner:
             facts["ip"] = api.local_ip
             scheme = "https" if api.use_ssl else "http"
             facts["inside"] = f"{scheme}://{api.local_ip}:{api.port}"
