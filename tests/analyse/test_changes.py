@@ -64,3 +64,9 @@ def test_many_details_are_shortened() -> None:
 
 def test_only_tracked_kinds() -> None:
     assert snapshot("light.x", "device:1") == {}
+
+
+def test_spaces_are_no_rename() -> None:
+    old = snapshot(obj("automation.a", name="Garten  an "))
+    new = snapshot(obj("automation.a", name="Garten an"))
+    assert compare(old, new, complete=True) == []

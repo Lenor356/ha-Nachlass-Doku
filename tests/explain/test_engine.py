@@ -1082,3 +1082,22 @@ def test_topic_prefers_examples_that_are_easy_to_read() -> None:
     text = engine.explain_chapter(chapter, objects, {}, "de")["summary"]["text"]
     assert text.index("‚Eigen‘: Damit nachts niemand stolpert.") < text.index("‚Leicht‘")
     assert "Schwer" not in text
+
+
+def test_home_assistant_notification_in_words() -> None:
+    from custom_components.hausbuch.explain.engine import explain_object
+
+    config = {
+        "triggers": [{"trigger": "time", "at": "06:00"}],
+        "actions": [
+            {"action": "notify.persistent_notification", "data": {"message": "Fertig"}},
+            {
+                "action": "persistent_notification.create",
+                "data": {"message": "Los", "notification_id": "abc"},
+            },
+        ],
+    }
+    obj = {"id": "automation.x", "kind": "automation", "config": config, "source": {}}
+    texts = [s["text"] for s in explain_object(obj, {}, "de")["steps"]]
+    assert texts[1] == "Zeigt in Home Assistant die Benachrichtigung „Fertig“"
+    assert texts[2].endswith("(Kennung „abc“)")

@@ -53,6 +53,25 @@ def test_long_waits_only() -> None:
     assert build(items, {"automation.a": long})["long_wait"]["certainty"] == "medium"
 
 
+def test_places_are_readable() -> None:
+    items = objects("automation.a")
+    hold = RefResult(waits=[Wait("for", 7200, "triggers[1]")])
+    found = build(items, {"automation.a": hold})["long_wait"]
+    assert found["title"].startswith("Haltezeit") and "(Auslöser 2)" in found["detail"]
+    for where, text in {
+        "actions[1].then[1].parallel[1]": "Schritt 2",
+        "sequence[0]": "Schritt 1",
+        "views[0]": "Ansicht 1",
+        "availability": "Prüfung der Verfügbarkeit",
+        "state": "Berechnung des Werts",
+        "cards.header": "cards.header",
+        "state[2]": "state[2]",
+    }.items():
+        gone = RefResult(missing=[Missing("light.weg", "entity", where)])
+        found = build(items, {"automation.a": gone})["missing_entity"]
+        assert f"(Stelle: {text})" in found["detail"]
+
+
 def test_timer_restore() -> None:
     items = objects("timer.t", "automation.a")
     edges = [edge("automation.a", "timer.t", "controls")]

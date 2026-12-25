@@ -151,9 +151,10 @@ const rankSev = (f) => ({ warning: 0, hint: 1 })[f.severity] ?? 2;
 // ---- Räume
 /** „3 × Licht, 2 × Abdeckung, 9 weitere“: KNX und andere hängen alles an ein einziges Gerät. */
 function things(app, a) {
+  const { t } = app;
   const all = Object.entries(a.entities || {}), first = all.filter(([d]) => !["sensor", "binary_sensor", "number", "select", "button"].includes(d)).slice(0, 4);
   const rest = all.reduce((n, [, c]) => n + c, 0) - first.reduce((n, [, c]) => n + c, 0);
-  return [...first.map(([d, n]) => `${n} × ${app.hass.localize?.(`component.${d}.entity_component._.name`) || d}`), rest > 0 && app.t(first.length ? "r.rest" : "r.values", { n: rest })].filter(Boolean).join(", ");
+  return [...first.map(([d, n]) => `${n} × ${app.hass.localize?.(`component.${d}.entity_component._.name`) || (t.has(`dm.${d}`) ? t(`dm.${d}`) : d)}`), rest > 0 && app.t(first.length ? "r.rest" : "r.values", { n: rest })].filter(Boolean).join(", ");
 }
 function rooms(app, id) {
   const { t, book } = app;
@@ -189,7 +190,7 @@ function listing(app, page) {
   const found = new Set(book.findings.filter((f) => !f.ignored).map((f) => f.object));
   const topic = new Map(book.chapters.map((c) => [c.id, c])), room = new Map(book.areas.map((a) => [a.id, a.name]));
   const place = (o) => (o.source?.type === "yaml" ? o.source.file : null);
-  const word = (o) => (helper ? app.hass.localize?.(`component.${o.section}.title`) || book.sections?.[o.section] || o.id.split(".")[0] : t(`k.${o.kind}`));
+  const word = (o) => (helper ? (t.has(`hk.${o.section}`) && t(`hk.${o.section}`)) || app.hass.localize?.(`component.${o.section}.title`) || book.sections?.[o.section] || o.id.split(".")[0] : t(`k.${o.kind}`));
   const group = { topic: (o) => topic.get(o.chapters?.[0])?.title || t("li.notopic"), room: (o) => room.get(o.area) || t("li.noroom"), file: (o) => place(o) || t("li.ui"), kind: word, name: (o) => (o.name.match(/[\p{L}\d]/u)?.[0] || "#").toUpperCase() };
   const tests = { on: (o) => o.state === "on" && !o.disabled, off: (o) => o.disabled || (o.kind === "automation" && o.state === "off"), never: (o) => o.kind !== "scene" && !o.last_triggered, unused: (o) => o.used === 0, finding: (o) => found.has(o.id) };
   const shows = page === "automations" ? ["on", "off", "never", "finding"] : helper ? ["unused", "finding"] : ["never", "finding"];

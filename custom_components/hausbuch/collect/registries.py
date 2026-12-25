@@ -183,6 +183,11 @@ async def async_snapshot(hass: HomeAssistant, language: str | None = None) -> Sn
     return snap
 
 
+def clean_name(name: Any) -> str:
+    """Name ohne versehentliche Leerzeichen am Rand und doppelte in der Mitte."""
+    return " ".join(str(name).split())
+
+
 class Index:
     """Nachschlagewerk über Entitäten, Geräte und Bereiche. Läuft im Executor."""
 
@@ -264,11 +269,11 @@ class Index:
         if (state := self.states.get(entity_id)) and (
             name := state.attributes.get("friendly_name")
         ):
-            return str(name)
+            return clean_name(name)
         if entry := self.entries.get(entity_id):
             name = entry.name or entry.original_name
             if name:
-                return str(name)
+                return clean_name(name)
         if entity_id in self.known_ids:
             # So zeigt es auch HA an, wenn kein Name vergeben ist.
             return entity_id.split(".", 1)[-1].replace("_", " ")
@@ -277,7 +282,7 @@ class Index:
     def device_name(self, device_id: str) -> str:
         """Name eines Geräts."""
         device = self.devices.get(device_id)
-        return str(device.name_by_user or device.name or device_id) if device else device_id
+        return clean_name(device.name_by_user or device.name or device_id) if device else device_id
 
     def uid_of(self, entity_id: str) -> str:
         """Schlüssel, der eine Umbenennung übersteht."""

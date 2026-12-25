@@ -1368,6 +1368,10 @@ SERVICES: dict[str, list[tuple[tuple[str, ...], str]]] = {
         (("message",), "sends {service} the message {message}"),
         ((), "sends a message to {service}"),
     ],
+    "notify.persistent_notification": [
+        (("message",), "shows the notification {message} in Home Assistant"),
+        ((), "shows a notification in Home Assistant"),
+    ],
     "notify.notify": [
         (("message",), "sends the message {message}"),
         ((), "sends a message"),
@@ -1483,6 +1487,7 @@ FIELDS = {
     "profile": "light profile {v}",
     "transition": "transition {v} seconds",
     "title": "title {v}",
+    "notification_id": "ID {v}",
     "target": "recipient {v}",
     "hvac_mode": "mode {v}",
     "percentage": "speed {v}%",

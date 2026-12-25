@@ -2,6 +2,15 @@
 
 Neueste Fassung zuerst. *English summary at the end of each entry.*
 
+## 0.7.2 (25.12.2026)
+- Helfer sind nach verständlichen Arten geordnet, zum Beispiel „Verbrauchszähler“ statt „Utility Meter“.
+- Befunde nennen die Stelle in Worten: „Schritt 2“ statt `actions[1]`.
+- Eigener Hinweis für lange Haltezeiten bei Auslösern.
+- Im Schaubild steht die Nachricht selbst statt nur „notify“.
+- Überzählige Leerzeichen in Namen stören nicht mehr.
+
+*Helpers grouped by plain names, places in findings given in words, separate advice for long holding times, tidy names.*
+
 ## 0.7.1 (25.12.2026)
 - Themen nennen als Beispiel zuerst Abläufe mit eigener Beschreibung oder klarem Satz.
 - Fehlende Werte, mit denen ein Sensor selbst rechnet (`availability`), zählen nicht mehr als Störung. Mehrere fehlende

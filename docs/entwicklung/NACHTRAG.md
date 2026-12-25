@@ -91,3 +91,11 @@
 - Beispiele eines Themas (`_example`): eigene Beschreibung vor klarem Satz vor Sätzen mit Klammern und Lücken.
 - `missing_entity` ist nur „zur Kenntnis“, wenn die `availability` desselben Sensors den Wert prüft. Ab zwei fehlenden
   Zielen je Teil ein gemeinsamer Befund.
+
+## 0.7.2
+
+- `_place` übersetzt die oberste Ebene einer Fundstelle („actions[1].then[0]“ → „Schritt 2“). Unbekanntes bleibt wörtlich.
+- Wartezeiten in Auslösern nutzen die Texte `long_hold`, die Regel heißt weiter `long_wait`. Ausgeblendete Befunde bleiben so
+  ausgeblendet.
+- `clean_name` entfernt Leerzeichen am Rand. Der Vergleich zweier Läufe übergeht solche Unterschiede.
+- Namen der Helferarten stehen in `text.js` unter `hk.*`, sonst gilt der Titel aus Home Assistant.

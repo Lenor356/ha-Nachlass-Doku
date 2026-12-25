@@ -84,7 +84,9 @@ export function around(app, o, edges, turned, list = []) {
     const key = `${id}\n${from === o.id}`;
     if (id !== o.id && (!seen.has(key) || !soft)) seen.set(key, { id, out: from === o.id, type: e.type, soft });
   }
-  const all = [...seen.values()], nodes = [{ id: o.id, label: o.name, kind: o.kind }], out = [], known = new Set([o.id]);
+  // „notify“ ohne Empfänger sagt nichts. Dann steht die Nachricht selbst im Bild.
+  const spoken = list.some((s) => s.kind === "message" && !s.disabled);
+  const all = [...seen.values()].filter((x) => !(spoken && x.out && x.id === "ext:notify:notify")), nodes = [{ id: o.id, label: o.name, kind: o.kind }], out = [], known = new Set([o.id]);
   const put = (id, label, kind, x) => { if (!known.has(id)) { known.add(id); nodes.push({ id, label, kind }); } out.push(x.out ? { from: o.id, to: id, type: x.type } : { from: id, to: o.id, type: x.type }); };
   const word = (id) => { const k = kindOf(app, id), d = id.split(".")[0]; return (k === "entity" && app.hass.localize?.(`component.${d}.entity_component._.name`)) || (k === "entity" ? d : t(`k.${k}`)); };
   const { t } = app;

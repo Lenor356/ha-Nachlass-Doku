@@ -120,8 +120,10 @@ def compare(
             continue
         before = old[renamed.get(uid, uid)]
         details: list[dict[str, Any]] = []
-        is_renamed = item["name"] != before["name"] or item["id"] != before["id"]
-        if item["name"] != before["name"]:
+        # Frühere Fassungen haben Leerzeichen am Rand mitgespeichert.
+        new_name = " ".join(str(item["name"]).split()) != " ".join(str(before["name"]).split())
+        is_renamed = new_name or item["id"] != before["id"]
+        if new_name:
             details.append(
                 {"label": t(language, "change.name"), "old": before["name"], "new": item["name"]}
             )

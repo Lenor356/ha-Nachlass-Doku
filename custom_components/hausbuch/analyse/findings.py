@@ -48,6 +48,18 @@ def _modbus_hubs(node: Any) -> set[str]:
     return found
 
 
+# Fundstellen, die sich für Menschen zählen lassen.
+_PLACE_NAMES = {
+    "trigger": "triggers",
+    "condition": "conditions",
+    "action": "actions",
+    "sequence": "actions",
+}
+_PLACE = re.compile(
+    r"(triggers?|conditions?|actions?|sequence|views|availability|state)(?:\[(\d+)\]|$)"
+)
+
+
 class FindingBuilder:
     """Wendet alle Regeln an. Die Kennung eines Befunds bleibt über Läufe hinweg gleich."""
 
@@ -131,6 +143,18 @@ class FindingBuilder:
             "check": t(self.language, f"{texts}.check"),
             "ignored": ignored,
         }
+
+    def _place(self, where: str) -> str:
+        """„actions[1].then[0]“ als „Schritt 2“; Unbekanntes bleibt, wie es ist."""
+        match = _PLACE.match(where)
+        if not match:
+            return where
+        name = _PLACE_NAMES.get(match[1], match[1])
+        if match[2] is None:
+            return t(self.language, f"place.{name}") if name in ("availability", "state") else where
+        if name in ("availability", "state"):
+            return where
+        return t(self.language, f"place.{name}", no=int(match[2]) + 1)
 
     def build(self) -> list[dict[str, Any]]:
         """Alle Regeln anwenden, schwerste Befunde zuerst."""
@@ -241,7 +265,7 @@ class FindingBuilder:
                 f"{kind}:{ref}",
                 kind=t(self.language, f"kind.{kind}"),
                 ref=ref,
-                where=", ".join(dict.fromkeys(i.where for i in items[:3])) or "–",
+                where=", ".join(dict.fromkeys(self._place(i.where) for i in items[:3])) or "–",
             )
         # Aus einem Bereich, Label oder Muster Abgeleitetes überspringt Home Assistant von selbst.
         named = {r.to for r in result.refs if not r.disabled and r.certainty != "derived"}
@@ -265,7 +289,8 @@ class FindingBuilder:
                 wait.kind,
                 kind=t(self.language, f"wait.{wait.kind}"),
                 duration=_duration(self.language, wait.seconds),
-                where=wait.where,
+                where=self._place(wait.where),
+                texts="long_hold" if wait.where.startswith("trigger") else None,
             )
 
     def _automation(self, object_id: str, obj: dict[str, Any]) -> None:

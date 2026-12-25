@@ -6,7 +6,7 @@ Hausbuch liest deine Home-Assistant-Installation und schreibt daraus ein Handbuc
 **wo** es programmiert ist und **warum** es so gebaut wurde. Gedacht für dich selbst in zwei Jahren und für jeden, der dein
 Smart Home einmal übernehmen muss.
 
-> **Frühe Testversion (0.7.1).** Läuft in Testinstallationen und in einem großen echten Haus mit über 4.000 Entitäten, aber noch
+> **Frühe Testversion (0.7.2).** Läuft in Testinstallationen und in einem großen echten Haus mit über 4.000 Entitäten, aber noch
 > nicht breit erprobt. Mach vor der Installation ein Backup. Was neu ist, steht unter [Änderungen](CHANGELOG.md).
 
 ![Übersicht mit dem Haus im Schnitt und den Themen](docs/images/startseite.webp)
