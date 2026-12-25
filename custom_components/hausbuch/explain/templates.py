@@ -133,9 +133,15 @@ class TemplateReader:
             if isinstance(node, nodes.Assign) and isinstance(node.target, nodes.Name):
                 variables[node.target.name] = node.node
                 continue
-            if isinstance(node, nodes.If) and (shown := self._choice_text(node, variables)):
-                out.append(shown)
-                continue
+            if isinstance(node, nodes.If):
+                shown = self._choice_text(node, variables)
+                # Was in einem Zweig neu gesetzt wird, steht danach nicht mehr fest.
+                for inner in node.find_all(nodes.Assign):
+                    if isinstance(inner.target, nodes.Name):
+                        variables[inner.target.name] = nodes.Name("?", "load")
+                if shown:
+                    out.append(shown)
+                    continue
             if not isinstance(node, nodes.Output):
                 out.append(gap)
                 complete = False
@@ -145,7 +151,10 @@ class TemplateReader:
                     out.append(part.data)
                     continue
                 try:
-                    if isinstance(fixed := self._fixed_text(part), str):
+                    own = any(x.name in variables for x in part.find_all(nodes.Name)) or (
+                        isinstance(part, nodes.Name) and part.name in variables
+                    )
+                    if not own and isinstance(fixed := self._fixed_text(part), str):
                         out.append(fixed)
                         continue
                     shown = self._describe(part, variables, 0)
@@ -482,15 +491,19 @@ class TemplateReader:
         except Exception:  # noqa: BLE001
             return False
 
-    def is_joined(self, template: str) -> bool:
-        """Ob die Bedingung aus mehreren Teilen besteht."""
+    def is_joined(self, template: str, kind: str) -> bool:
+        """Ob im Satz „oder“ steht, wo außen „und“ gilt, oder umgekehrt."""
         try:
             node = self._single(template)[0]
         except Exception:  # noqa: BLE001
             return False
+        negate = False
         while isinstance(node, nodes.Not):
-            node = node.node
-        return isinstance(node, (nodes.And, nodes.Or))
+            node, negate = node.node, not negate
+        if kind == "not":
+            return isinstance(node, (nodes.And, nodes.Or))
+        # Verneint wird aus „und“ ein „oder“.
+        return isinstance(node, nodes.And if (kind == "or") != negate else nodes.Or)
 
     def _gives_bool(self, node: nodes.Node) -> bool:
         if isinstance(node, nodes.Name):
@@ -629,10 +642,12 @@ class TemplateReader:
             return self._cond(variables[node.name], negate, rest, depth + 1)
         if isinstance(node, nodes.Filter) and node.name == "bool" and node.node is not None:
             value = self._value(node.node, variables, depth + 1)
+            if (spare := self._spare(node, variables)) and value.kind != "var":
+                _fail()
             if value.kind == "state" and value.entity.split(".")[0] in _BOOLEAN_DOMAINS:
                 return p.state_clause(value.entity, ["on"], negate)
             if value.kind == "var":
-                return p.t("var_false" if negate else "var_true", s=value.nominative)
+                return self._var_holds(value, negate, spare)
             _fail()
         if isinstance(node, nodes.Call) and isinstance(node.node, nodes.Name):
             return self._call(node.node.name, node, negate, variables, depth)
@@ -642,8 +657,20 @@ class TemplateReader:
             return p.t("wait_none" if negate else "wait_some")
         value = self._value(node, variables, depth + 1)
         if value.kind == "var":
-            return p.t("var_false" if negate else "var_true", s=value.nominative)
+            return self._var_holds(value, negate, self._spare(node, variables))
         _fail()
+
+    def _var_holds(self, value: Value, negate: bool, spare: bool) -> str:
+        key = ("var_off_given" if negate else "var_on_missing") if spare else None
+        return self._p.t(key or ("var_false" if negate else "var_true"), s=value.nominative)
+
+    def _spare(self, node: nodes.Node, variables: dict[str, nodes.Node]) -> bool:
+        """Ob ``x | default(true)`` ohne Angabe „ja“ ergibt."""
+        while isinstance(node, nodes.Filter) and node.node is not None:
+            if node.name in ("default", "d", "bool") and node.args:
+                return bool(self._constant(node.args[0], variables))
+            node = node.node
+        return False
 
     def _test(
         self, node: nodes.Test, negate: bool, variables: dict[str, nodes.Node], depth: int
@@ -955,7 +982,10 @@ class TemplateReader:
             and path[0] == "states"
             and path[3] in ("last_reported", "last_updated")
         ):
-            return p.t("m_report", x=p.entity(f"{path[1]}.{path[2]}"))
+            return p.t(
+                "m_report" if path[3] == "last_reported" else "m_update",
+                x=p.entity(f"{path[1]}.{path[2]}"),
+            )
         try:
             value = self._value(node, variables, 0)
         except Unsupported:
@@ -1143,9 +1173,12 @@ class TemplateReader:
         if isinstance(node, nodes.CondExpr) and node.expr2 is not None:
             if (fixed := self._verdict(node.test, 0)) is not None:
                 return self._describe(node.expr1 if fixed else node.expr2, variables, depth + 1)
+            first = self._describe(node.expr1, variables, depth + 1)
+            if isinstance(node.expr1, nodes.CondExpr) and self._verdict(node.expr1.test, 0) is None:
+                first = f"({first})"  # sonst gehört das „sonst“ zur falschen Auswahl
             return p.t(
                 "v_choice",
-                a=self._describe(node.expr1, variables, depth + 1),
+                a=first,
                 b=self._describe(node.expr2, variables, depth + 1),
                 x=self._cond(node.test, False, variables, depth + 1),
             )
@@ -1338,16 +1371,23 @@ class TemplateReader:
             _fail()
         words = [p.number(v.constant) if v.kind == "const" else v.short for v in values]
         text = p.t(f"v_{name}" + ("" if len(values) == 2 else "_many"), x=p.join(words))
-        return Value("sum", text, text, text, numeric=True)
+        return Value("sum", text, text, text, constant="extreme", numeric=True)
 
     def _pairs_of(self, node: nodes.Node, variables: dict[str, nodes.Node]) -> str:
         """Die Liste hinter ``{"a": 1}[x]`` ausschreiben, wenn sie kurz und fest ist."""
         p = self._p
-        other: Any = None
+        rest = ""
         if isinstance(node, nodes.Call):
             table = node.node.node if isinstance(node.node, nodes.Getattr) else None
-            with contextlib.suppress(Unsupported):
-                other = self._constant(node.args[1], variables) if len(node.args) == 2 else None
+            rest = p.t("table_else", x=p.t("nothing"))
+            if len(node.args) > 1:
+                try:
+                    rest = p.t(
+                        "table_else", x=p.plain_value(self._constant(node.args[1], variables))
+                    )
+                except Unsupported:
+                    rest = p.t("table_else", x=p.t("template_gap"))
+                    self.partial = True
         else:
             table = node.node if isinstance(node, nodes.Getitem) else None
         if isinstance(table, nodes.Name):
@@ -1369,8 +1409,8 @@ class TemplateReader:
         if len(pairs) > 8:
             return f" ({p.t('table_long', n=len(pairs))})"
         shown = [f"{p.plain_value(k)} → {p.plain_value(v)}" for k, v in pairs]
-        if other is not None:
-            shown.append(p.t("table_else", x=p.plain_value(other)))
+        if rest:
+            shown.append(rest)
         return f" ({', '.join(shown)})"
 
     @staticmethod
@@ -1433,6 +1473,8 @@ class TemplateReader:
             _fail()
 
         def word(value: Value) -> str:
+            if value.constant == "extreme":
+                return f"({value.short})"
             if isinstance(node, nodes.Add) and value.constant == "add":
                 return value.short[1:-1]  # „a plus b plus c“ braucht keine Klammern
             return p.number(value.constant) if value.kind == "const" else value.short

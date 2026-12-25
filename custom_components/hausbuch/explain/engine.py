@@ -116,6 +116,8 @@ def _is_critical(raw: Mapping[str, Any]) -> bool:
     options = _mapping(_mapping(raw.get("data")).get("data"))
     push = _mapping(options.get("push"))
     sound = _mapping(push.get("sound"))
+    if sound.get("volume") in (0, 0.0, "0", "0.0"):
+        return False
     return (
         str(sound.get("critical")) in ("1", "True")
         or push.get("interruption-level") == "critical"
@@ -263,9 +265,9 @@ class Phrases:
         if domain == "binary_sensor" and raw in ("on", "off"):
             # Das Klassenwort steht nie allein: Mancher Melder ist umgekehrt eingerichtet.
             words = self.x.CLASSES.get(self._lookup(f"class:{entity}") or "")
-            name = (self._lookup(entity) or str(entity)).lower()
+            name = f"{self._lookup(entity) or ''} {str(entity).split('.')[-1]}".lower()
             # „Garage geschlossen“ ist an: Dazu passt kein „offen“ als Übersetzung.
-            if words and not any(w.lower() in name for w in words):
+            if words and not (_OPEN_WORDS & set(re.findall(r"[^\W_]+", name))):
                 plain = self.x.STATES.get(raw, raw)
                 return f"{self.quote(words[raw == 'off'])} ({plain})"
         # Bei freien Texten und Auswahllisten ist jeder Wert vom Nutzer
@@ -351,8 +353,11 @@ class Phrases:
 
     def template_value(self, template: str) -> str:
         """Berechneter Wert; Freitext mit Lücken; sonst Code."""
+        self.reader.partial = False
         described = self.reader.value(template)
         if described:
+            if self.reader.partial:
+                self.codes.append(_dump(template))
             return described
         text, complete = self.reader.text(template)
         gap = self.t("template_gap")
@@ -479,6 +484,12 @@ _CONDITION_KEYS = {
 }
 
 
+# Wer schon so heißt, ist womöglich andersherum eingerichtet
+_OPEN_WORDS = frozenset(
+    {"zu", "auf", "offen", "geöffnet", "geoffnet", "geschlossen", "verschlossen", "verriegelt"}
+    | {"open", "opened", "closed", "shut", "locked", "unlocked", "kein", "keine", "no", "not"}
+    | {"nicht", "frei", "trocken", "free", "dry", "clear", "ok"}
+)
 _ENTITY_IDS = re.compile(r"\b[a-z_]+\.[a-z0-9_]+\b|\b[0-9a-f]{32}\b")
 
 # Felder, die bei jedem Auslöser nichts am Sinn ändern
@@ -1427,7 +1438,7 @@ class _Explainer(Phrases):
             logic = self._logic(item)
             if len(items) > 1 and (
                 (logic is not None and len(self._active(logic[1])) > 1)
-                or (kind == "or" and self._is_compound(item))
+                or self._is_compound(item, kind)
             ):
                 clause = f"({clause})"
             parts.append(clause)
@@ -1447,16 +1458,15 @@ class _Explainer(Phrases):
             return f"{', '.join(parts[:-1])} {word} {parts[-1]}"
         return self.join(parts, "and" if kind == "and" else "or")
 
-    def _is_compound(self, item: Any) -> bool:
-        """Eine einzelne Bedingung, die im Satz selbst schon ein „und“ enthält."""
+    def _is_compound(self, item: Any, kind: str) -> bool:
+        """Eine Bedingung, deren Satz ein anderes Bindewort enthält als die Liste um sie herum."""
         if isinstance(item, str):
-            return self.reader.is_joined(item)
+            return self.reader.is_joined(item, kind)
         raw = _mapping(item)
         if raw.get("condition") == "template":
-            return self.reader.is_joined(str(raw.get("value_template") or ""))
-        return raw.get("condition") == "time" and bool(
-            raw.get("weekday") and (raw.get("after") or raw.get("before"))
-        )
+            return self.reader.is_joined(str(raw.get("value_template") or ""), kind)
+        given = sum(1 for key in ("after", "before", "weekday") if raw.get(key))
+        return kind != "and" and raw.get("condition") in ("time", "sun") and given > 1
 
     def _verdict(self, raw: Any) -> bool | None:
         """Ob eine Bedingung mit den festen Einstellungen immer oder nie zutrifft."""
@@ -1965,11 +1975,12 @@ class _Explainer(Phrases):
                 )
         else:
             text = self._fill_service(phrases, domain, method, target, data)
-        if (
+        cleared = (
             domain == "notify"
             and method != "send_message"
             and first_message == "clear_notification"
-        ):
+        )
+        if cleared:
             where = self.tech(method) if method != "notify" else ""
             text = self.t("clears_notification_on" if where else "clears_notification", x=where)
             data.pop("message", None)
@@ -1984,7 +1995,7 @@ class _Explainer(Phrases):
         ):
             self.rejected = True
             text = f"{text} ({self.t('no_message')})"
-        if domain == "notify" and _is_critical(raw):
+        if domain == "notify" and not cleared and _is_critical(raw):
             text = self.t("critical", x=text)
         text = self._with_details(text, data)
         if raw.get("response_variable") and not self.short:

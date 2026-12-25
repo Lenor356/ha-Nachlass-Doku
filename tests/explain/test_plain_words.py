@@ -236,3 +236,78 @@ def test_critical_alert_and_short_tables() -> None:
     table = "{{ {'Sommer': 0, 'Winter': 1}.get(m, 0) }}"
     call = {"action": "script.z", "data": {"wert": table}}
     assert "„Winter“ → 1, sonst 0" in texts_of_script(fields={"m": {}}, sequence=[call])[-1]
+
+
+@pytest.mark.parametrize(
+    ("template", "expected"),
+    [
+        (
+            (
+                "{% if is_state('light.flur', 'on') %}{% if is_state('switch.pumpe', 'on') %}1"
+                "{% else %}2{% endif %}{% else %}3{% endif %}"
+            ),
+            "(1, wenn ‚Pumpe‘ ‚an‘ ist, sonst 2), wenn ‚Flur‘ ‚an‘ ist, sonst 3",
+        ),
+        (
+            "{{ [states('sensor.t')|float, 5]|max - 3 }}",
+            "((der größere Wert von Wert von ‚Temp‘ und 5)",
+        ),
+    ],
+)
+def test_nested_values_keep_their_brackets(template: str, expected: str) -> None:
+    assert expected in explain("entity", "template", state=template)["summary"]
+
+
+def test_default_yes_is_told() -> None:
+    values = {"a": "{{ t | default(true) | bool }}", "b": "{{ t | default(false) | bool }}"}
+    values["c"] = "{{ t | default(x) | bool }}"
+    text = texts_of_script(fields={"t": {}}, sequence=[{"variables": values}, ON])[1]
+    assert "a = ja, wenn die Angabe ‚t‘ fehlt oder zutrifft" in text
+    assert "b = ja, wenn die Angabe ‚t‘ zutrifft" in text
+    assert "c (siehe Code)" in text
+
+
+def test_or_inside_and_gets_brackets() -> None:
+    either = "{{ is_state('light.flur', 'on') or is_state('switch.pumpe', 'on') }}"
+    warm = {"condition": "numeric_state", "entity_id": "sensor.t", "above": 5}
+    where = [{"condition": "template", "value_template": either}, warm]
+    summary = explain(
+        triggers=WHEN, conditions=[{"condition": "and", "conditions": where}], actions=[ON]
+    )["summary"]
+    assert "(‚Flur‘ ‚an‘ ist oder ‚Pumpe‘ ‚an‘ ist) und" in summary
+
+
+def test_reassigned_value_is_not_fixed() -> None:
+    text = "{% set a = 1 %}{% if is_state('light.flur', 'on') %}{% set a = 2 %}{% endif %}{{ a }}"
+    call = {"action": "notify.handy", "data": {"message": f"Wert {text}"}}
+    assert "Wert 1" not in texts(triggers=WHEN, actions=[call])[-1]
+
+
+def test_clearing_an_alert_is_not_critical() -> None:
+    push = {"push": {"sound": {"critical": 1}}}
+    call = {"action": "notify.handy", "data": {"message": "clear_notification", "data": push}}
+    assert "kritisch" not in texts(triggers=WHEN, actions=[call])[-1]
+    push = {"push": {"sound": {"critical": 1, "volume": 0}}}
+    call = {"action": "notify.handy", "data": {"message": "x", "data": push}}
+    assert "kritisch" not in texts(triggers=WHEN, actions=[call])[-1]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [("Tor zu", "‚an‘"), ("Gate closed", "‚an‘"), ("Zubau Fenster", "‚offen‘ (an)")],
+)
+def test_names_that_already_say_the_state(name: str, expected: str) -> None:
+    names = {**NAMES, "binary_sensor.fenster": name}
+    config = {
+        "triggers": [{"trigger": "state", "entity_id": "binary_sensor.fenster", "to": "on"}],
+        "actions": [ON],
+    }
+    item = {"id": "automation.x", "kind": "automation", "config": config, "source": {}}
+    assert f"auf {expected} wechselt" in explain_object(item, names, "de")["steps"][0]["text"]
+
+
+def test_rest_of_a_table_is_never_hidden() -> None:
+    table = "{{ {'a': 1}.get(m, states('sensor.t')) }}"
+    call = {"action": "script.z", "data": {"wert": table}}
+    step = explain("script", fields={"m": {}}, sequence=[call])["steps"][-1]
+    assert "sonst […]" in step["text"] and step["code"]
