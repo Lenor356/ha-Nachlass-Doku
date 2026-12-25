@@ -36,7 +36,7 @@ def test_never_running_branches_are_left_out_and_counted():
     result = automation({"wahl": "aus"}, when("{{ wahl == 'an' }}", [ON, ON]), {"delay": 5})
     shown = texts(result)
     assert not any("Lampe A" in x for x in shown)
-    assert shown[0].startswith("2 Schritte der Vorlage fehlen")
+    assert shown[0].startswith("2 Auslöser und Schritte fehlen")
     assert "Lampe A" not in result["summary"]
 
 
@@ -69,9 +69,113 @@ def test_value_changed_on_the_way_is_not_fixed():
     assert any("Lampe A" in t for t in texts(result))
 
 
-def test_script_variables_may_be_overridden_by_the_caller():
-    config = {"sequence": [{"variables": {"wahl": "aus"}}, when("{{ wahl == 'an' }}")]}
+def test_script_defaults_may_be_overridden_by_the_caller():
+    config = {"variables": {"wahl": "aus"}, "sequence": [when("{{ wahl == 'an' }}")]}
     assert any("Lampe A" in t for t in texts(explain("script", config)))
+
+
+def test_first_step_of_a_script_wins_over_the_caller():
+    config = {"sequence": [{"variables": {"wahl": "aus"}}, when("{{ wahl == 'an' }}")]}
+    assert not any("Lampe A" in t for t in texts(explain("script", config)))
+
+
+def test_value_set_inside_a_branch_is_not_fixed():
+    result = automation(
+        {},
+        when("{{ is_state('light.b', 'on') }}", [{"variables": {"da": True}}]),
+        when("{{ da }}"),
+    )
+    assert any("Lampe A" in t for t in texts(result))
+
+
+def test_trigger_that_can_do_nothing_is_left_out():
+    config = {
+        "variables": {"nutzt": ["knopf"], "lampen": []},
+        "triggers": [
+            {"trigger": "state", "entity_id": [], "id": "leer"},
+            {"trigger": "time", "at": "05:00:00", "id": "zeit"},
+            {"trigger": "state", "entity_id": "light.b", "id": "knopf"},
+        ],
+        "conditions": [
+            {
+                "condition": "or",
+                "conditions": [
+                    "{{ 'zeit' in nutzt and trigger.id == 'zeit' }}",
+                    {"condition": "trigger", "id": ["knopf", "leer"]},
+                ],
+            }
+        ],
+        "actions": [
+            {"action": "light.turn_off", "target": {"entity_id": "{{ lampen }}"}},
+            {"if": ["{{ trigger.id == 'zeit' }}"], "then": [{"delay": 3}]},
+            ON,
+        ],
+    }
+    result = explain("automation", config)
+    assert [(s["phase"], s["no"]) for s in result["steps"] if s["no"] != "0"] == [
+        ("trigger", "3"),
+        ("action", "1"),
+    ]
+
+
+def test_automation_whose_triggers_all_fail_is_still_shown():
+    config = {
+        "variables": {"an": False},
+        "triggers": [{"trigger": "time", "at": "05:00:00"}],
+        "conditions": ["{{ an }}"],
+        "actions": [ON],
+    }
+    assert any(s["phase"] == "trigger" for s in explain("automation", config)["steps"])
+
+
+def test_computed_settings_are_followed():
+    variables = {
+        "ziel": {"entity_id": ["light.a", "light.b"]},
+        "lampen": "{{ expand(ziel.entity_id) | selectattr('domain','eq','light')"
+        " | selectattr('state','eq','off') | map(attribute='entity_id') | list }}",
+        "dosen": "{{ expand(ziel.entity_id) | selectattr('domain','eq','switch') | list }}",
+        "gut": "{% set r = true %}{% if dosen != [] %}{% set r = false %}{% endif %}{{ r }}",
+        "dienste": "{{ 'notify.a'.split(',') }}",
+    }
+    result = automation(
+        variables,
+        {"action": "light.turn_on", "target": {"entity_id": "{{ lampen }}"}},
+        {"action": "switch.turn_on", "target": {"entity_id": "{{ dosen }}"}},
+        when("{{ not gut }}", [{"stop": "nie"}]),
+    )
+    assert texts(result)[-1] == "Schaltet ‚Lampe A‘ und ‚Lampe B‘, soweit gerade ‚aus‘ ein"
+
+
+def test_old_groups_may_contain_anything():
+    template = "{{ expand('group.x') | selectattr('domain','eq','switch') | list }}"
+    result = automation(
+        {"dosen": template},
+        {"action": "switch.turn_on", "target": {"entity_id": "{{ dosen }}"}},
+    )
+    assert result["steps"][-1]["phase"] == "action"
+
+
+def test_endless_repeat_is_named():
+    step = {"repeat": {"sequence": [ON, {"delay": 5}], "until": ["{{ not weiter }}"]}}
+    assert any("immer weiter" in t for t in texts(automation({"weiter": True}, step)))
+
+
+def test_lookup_table_and_unreadable_part():
+    config = {
+        "fields": {"taste": {"name": "Taste"}},
+        "sequence": [
+            {
+                "action": "remote.send_command",
+                "target": {"entity_id": "remote.x"},
+                "data": {"command": "{{ {'a': 'b'}.get(taste, '') }}"},
+            },
+            when("{{ taste == 'a' and fremd(1) }}"),
+        ],
+    }
+    result = explain("script", config)
+    assert "[passend zu Angabe ‚Taste‘]" in " ".join(texts(result))
+    half = next(s for s in result["steps"] if s["kind"] == "if")
+    assert "‚a‘ hat und ein weiterer Teil" in half["text"] and half["code"]
 
 
 @pytest.mark.parametrize(

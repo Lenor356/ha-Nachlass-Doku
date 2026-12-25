@@ -51,6 +51,8 @@
   Für die Räume eines Themas zählt dieselbe Regel.
 - `steps[].kind` (`trigger|condition|guard|choose|case|if|else|repeat|parallel|sequence|wait|stop|message|script|scene|
   event|variables|do|hint`) steuert Symbol und Spuren. Fehlt es (altes Buch), gilt die Phase.
-- Feste Werte aus `variables` einer Automation (etwa Blueprint-Einstellungen) werden eingesetzt. Zweige, die damit nie
-  laufen, fehlen in den Schritten; ein Hinweis nennt ihre Zahl. Bei Skripten geschieht das nicht, weil der Aufrufer jede
-  Variable überschreiben kann. Es wird nie eine Vorlage ausgeführt, sondern nur Vergleiche fester Werte.
+- Feste Werte aus `variables` (etwa Blueprint-Einstellungen) und was sich allein daraus berechnet, werden eingesetzt.
+  Zweige, Auslöser und Schritte, die damit nie zum Zug kommen, fehlen; ein Hinweis nennt ihre Zahl. Es zählt nur, was
+  vor allem anderen gesetzt und später nicht überschrieben wird. Vorgaben eines Skripts zählen nicht, weil der Aufrufer sie
+  überschreiben kann, seine ersten `variables`-Schritte schon. Automationen ohne feste Werte bleiben unverändert.
+- Es wird nie eine Vorlage ausgeführt. Im Zweifel bleibt ein Zweig stehen.

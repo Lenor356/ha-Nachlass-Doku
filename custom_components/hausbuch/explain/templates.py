@@ -6,6 +6,7 @@ Die Vorlage wird mit Jinjas eigenem Parser zerlegt und nie ausgeführt. Was nich
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass
 from functools import lru_cache
 import re
@@ -92,6 +93,9 @@ class TemplateReader:
 
     def __init__(self, phrases: Phrases) -> None:
         """Merkt sich, wer Namen und Sätze liefert."""
+        self._local: dict[str, tuple[bool, Any]] = {}
+        # Ein Teil der letzten Bedingung ließ sich nicht übersetzen
+        self.partial = False
         self._p = phrases
 
     # -- Öffentlich ---------------------------------------------------------------------------
@@ -187,6 +191,20 @@ class TemplateReader:
 
         if node.elif_:
             _fail()
+        if not node.else_ and len(node.body) == 1 and isinstance(node.body[0], nodes.Output):
+            # Ohne „sonst“ bleibt der Text leer, und das zählt als „nein“.
+            inner = [
+                x
+                for x in node.body[0].nodes
+                if not (isinstance(x, nodes.TemplateData) and not x.data.strip())
+            ]
+            if len(inner) != 1:
+                _fail()
+            if not isinstance(inner[0], nodes.TemplateData):
+                return nodes.And(node.test, inner[0])
+            if inner[0].data.strip().lower() == "true":
+                return node.test
+            _fail()
         yes, no = constant(node.body), constant(node.else_)
         if (yes, no) == ("true", "false"):
             return node.test
@@ -196,13 +214,134 @@ class TemplateReader:
 
     # -- Feststehendes -----------------------------------------------------------------------
 
+    def known(self, template: str) -> Any:
+        """Wert einer Vorlage, die nur mit Feststehendem rechnet, sonst ``None``."""
+        tree = _parse(template)
+        if tree is None:
+            return None
+        self._local = {}
+        try:
+            found: list[Any] = []
+            self._fold(tree.body, found, 0)
+            return found[0] if len(found) == 1 else None
+        except Exception:  # noqa: BLE001 - dann eben nicht
+            return None
+        finally:
+            self._local = {}
+
+    def _fold(self, body: list[nodes.Node], found: list[Any], depth: int) -> None:
+        """Zuweisungen und Verzweigungen mit festen Werten nachvollziehen."""
+        if depth > MAX_DEPTH:
+            _fail()
+        for node in body:
+            if isinstance(node, nodes.Assign) and isinstance(node.target, nodes.Name):
+                try:
+                    self._local[node.target.name] = (True, self._known(node.node))
+                except Unsupported, KeyError, TypeError:
+                    self._local[node.target.name] = (False, None)
+            elif isinstance(node, nodes.If):
+                for test, inner in [
+                    (node.test, node.body),
+                    *((x.test, x.body) for x in node.elif_),
+                ]:
+                    if self._truth(test):
+                        self._fold(inner, found, depth + 1)
+                        break
+                else:
+                    self._fold(node.else_, found, depth + 1)
+            elif isinstance(node, nodes.Output):
+                for part in node.nodes:
+                    if not isinstance(part, nodes.TemplateData):
+                        found.append(self._known(part))
+                    elif text := part.data.strip():
+                        fixed = {"[]": [], "true": True, "false": False}
+                        found.append(fixed[text.lower()])
+            else:
+                _fail()
+
+    def _truth(self, node: nodes.Node) -> bool:
+        """Wahrheitswert innerhalb der Vorlage; unbekannt wirft ``Unsupported``."""
+        if (fixed := self._verdict(node, 0)) is not None:
+            return fixed
+        return bool(self._known(node))
+
+    def targets(self, template: str) -> tuple[list[str], str] | None:
+        """``expand(lampen) | selectattr('domain', …)``: gemeinte Entitäten und Zustand.
+
+        Eine alte ``group.…`` kann beliebige Mitglieder haben, dann bleibt es offen.
+        """
+        try:
+            node, variables = self._single(template)
+            return None if variables else self._expanded(node)
+        except Exception:  # noqa: BLE001 - dann eben nicht
+            return None
+
+    def _expanded(self, node: nodes.Node) -> tuple[list[str], str] | None:
+        try:
+            filters: list[nodes.Filter] = []
+            while isinstance(node, nodes.Filter) and node.node is not None:
+                filters.append(node)
+                node = node.node
+            if not (
+                isinstance(node, nodes.Call)
+                and isinstance(node.node, nodes.Name)
+                and node.node.name == "expand"
+                and len(node.args) == 1
+            ):
+                return None
+            base = self._known(node.args[0])
+            items = [base] if isinstance(base, str) else list(base)
+            if not all(self._is_entity(x) and not x.startswith("group.") for x in items):
+                return None
+            state = ""
+            for step in reversed(filters):
+                if step.name == "selectattr" and len(step.args) == 3:
+                    key, test, wanted = (self._constant(a, {}) for a in step.args)
+                    options = [wanted] if isinstance(wanted, str) else list(wanted)
+                    if test not in ("eq", "==", "equalto", "in"):
+                        return None
+                    if key == "domain":
+                        items = [x for x in items if x.split(".")[0] in options]
+                    elif key == "state" and len(options) == 1 and not state:
+                        state = options[0]
+                    else:
+                        return None
+                elif step.name not in ("list", "map"):
+                    return None
+        except Exception:  # noqa: BLE001 - dann eben nicht
+            return None
+        return items, state
+
+    def named(self, template: str) -> list[str]:
+        """Gesuchte Anzeigenamen in ``states | selectattr('attributes.friendly_name', …)``."""
+        try:
+            node, variables = self._single(template)
+            while isinstance(node, nodes.Filter) and node.node is not None:
+                if node.name == "selectattr" and len(node.args) == 3:
+                    key, test, wanted = (self._constant(a, variables) for a in node.args)
+                    names = [wanted] if isinstance(wanted, str) else wanted
+                    if (
+                        key in ("attributes.friendly_name", "name")
+                        and test in ("in", "eq", "==", "equalto")
+                        and isinstance(names, (list, tuple))
+                        and all(isinstance(x, str) for x in names)
+                    ):
+                        return list(names)
+                elif node.name not in ("list", "map", "selectattr", "unique", "sort"):
+                    break
+                node = node.node
+        except Exception:  # noqa: BLE001 - dann bleibt es beim Code
+            return []
+        return []
+
     def verdict(self, template: str) -> bool | None:
         """Ob eine Bedingung mit den Einstellungen immer (True) oder nie (False) zutrifft."""
-        try:
+        with contextlib.suppress(Exception):  # im Zweifel offen
             expr, variables = self._single(template)
-            return None if variables else self._verdict(expr, 0)
-        except Exception:  # noqa: BLE001 - im Zweifel offen
-            return None
+            if not variables and (fixed := self._verdict(expr, 0)) is not None:
+                return fixed
+        value = self.known(template)
+        return value if isinstance(value, bool) else None
 
     def _verdict(self, node: nodes.Node, depth: int) -> bool | None:
         if depth > MAX_DEPTH:
@@ -211,13 +350,26 @@ class TemplateReader:
             inner = self._verdict(node.node, depth + 1)
             return None if inner is None else not inner
         if isinstance(node, (nodes.And, nodes.Or)):
+            with contextlib.suppress(Unsupported, KeyError, TypeError):
+                value = self._known(node)
+                return value if isinstance(value, bool) else None
             stop = isinstance(node, nodes.Or)  # dieser Wert entscheidet allein
             found = [self._verdict(x, depth + 1) for x in (node.left, node.right)]
+            if stop and found[0] is None and not self._gives_bool(node.left):
+                return None  # ``x or true`` liefert ``x``, und das muss kein „ja“ sein.
             if stop in found:
                 return stop
             return None if None in found else not stop
         try:
             if isinstance(node, nodes.Compare) and len(node.ops) == 1:
+                live = self._p.live
+                if (
+                    live is not None
+                    and node.ops[0].op == "eq"
+                    and self._path(node.expr) == ["trigger", "id"]
+                    and self._known(node.ops[0].expr) not in live
+                ):
+                    return False  # Diesen Auslöser gibt es nicht oder er bewirkt nichts.
                 left, right = self._known(node.expr), self._known(node.ops[0].expr)
                 compare = {
                     "eq": lambda: left == right,
@@ -236,23 +388,84 @@ class TemplateReader:
             return None
         return value if isinstance(value, bool) else None
 
+    def _gives_bool(self, node: nodes.Node) -> bool:
+        if isinstance(node, (nodes.And, nodes.Or)):
+            return self._gives_bool(node.left) and self._gives_bool(node.right)
+        if isinstance(node, nodes.Call) and isinstance(node.node, nodes.Name):
+            return node.node.name in ("is_state", "is_state_attr", "has_value")
+        return isinstance(node, (nodes.Compare, nodes.Not, nodes.Test))
+
     def _known(self, node: nodes.Node) -> Any:
         """Wert, der ohne laufendes Home Assistant feststeht."""
         constants = self._p.constants
+        if isinstance(node, nodes.Name) and node.name in self._local:
+            sure, value = self._local[node.name]
+            return value if sure else _fail()
+        if isinstance(node, (nodes.And, nodes.Or)):
+            left = self._known(node.left)
+            decided = bool(left) is isinstance(node, nodes.Or)
+            return left if decided else self._known(node.right)
+        if isinstance(node, nodes.Not):
+            return not self._known(node.node)
+        if isinstance(node, nodes.Compare):
+            fixed = self._verdict(node, 0)
+            return _fail() if fixed is None else fixed
         if isinstance(node, nodes.Name):
             if node.name in constants:
                 return constants[node.name]
+            _fail()
+        if self._path(node) == ["trigger", "id"]:
+            if len(live := self._p.live or ()) == 1:
+                return next(iter(live))
             _fail()
         if isinstance(node, nodes.Getattr):
             inner = self._known(node.node)
             if isinstance(inner, dict) and node.attr in inner:
                 return inner[node.attr]
             _fail()
+        if isinstance(node, nodes.Getitem):
+            inner = self._known(node.node)
+            if isinstance(inner, (list, tuple)) and len(inner) == 1:
+                return inner[0]  # Es gibt nur diesen einen.
+            key = self._known(node.arg)
+            if isinstance(inner, dict) and key in inner:
+                return inner[key]
+            if isinstance(inner, (list, tuple)) and type(key) is int and 0 <= key < len(inner):
+                return inner[key]
+            _fail()
+        if (
+            isinstance(node, nodes.Call)
+            and isinstance(node.node, nodes.Getattr)
+            and node.node.attr == "split"
+            and len(node.args) == 1
+            and not node.kwargs
+        ):
+            inner, mark = self._known(node.node.node), self._known(node.args[0])
+            if isinstance(inner, str) and isinstance(mark, str) and mark:
+                return inner.split(mark)
+            _fail()
+        if (
+            isinstance(node, nodes.Filter)
+            and node.node is not None
+            and node.name in ("select", "selectattr", "map", "reject", "rejectattr")
+        ):
+            if (found := self._expanded(node)) is not None and not found[0]:
+                return []
+            return [] if self._known(node.node) == [] else _fail()
         if isinstance(node, nodes.Filter) and node.node is not None and not node.args:
             inner = self._known(node.node)
             if node.name in ("length", "count") and isinstance(inner, (str, list, tuple, dict)):
                 return len(inner)
+            if node.name == "list" and isinstance(inner, (list, tuple)):
+                return list(inner)
             _fail()
+        if (
+            isinstance(node, nodes.Call)
+            and isinstance(node.node, nodes.Name)
+            and node.node.name == "expand"
+            and len(node.args) == 1
+        ):
+            return [] if self._known(node.args[0]) == [] else _fail()
         return self._constant(node, {})
 
     # -- Bedingungen --------------------------------------------------------------------------
@@ -276,12 +489,22 @@ class TemplateReader:
             neutral = isinstance(node, nodes.And)
             every = self._flatten(node, type(node))
             open_parts = [x for x in every if self._verdict(x, 0) is not neutral]
+            unread = False
             for part in open_parts or every:
-                clause = self._cond(part, negate, variables, depth + 1)
+                try:
+                    clause = self._cond(part, negate, variables, depth + 1)
+                except Unsupported:
+                    unread = True
+                    continue
                 inner = part
                 while isinstance(inner, nodes.Not):
                     inner = inner.node
                 parts.append(f"({clause})" if isinstance(inner, (nodes.And, nodes.Or)) else clause)
+            if unread:
+                if not parts:
+                    _fail()
+                self.partial = True
+                parts.append(p.t("rest_in_code"))
             word = p.t("and") if both else p.t("or")
             return f" {word} ".join(parts)
         if isinstance(node, nodes.Compare):
@@ -487,6 +710,8 @@ class TemplateReader:
                 return p.t(empty if op == "eq" else full, s=left.nominative)
         if op in ("in", "notin") and right.kind == "var":
             _fail()
+        if op in ("in", "notin") and isinstance(right.constant, dict):
+            right.constant = list(right.constant)
         if op in ("in", "notin"):
             if right.kind != "const" or not isinstance(right.constant, list) or as_number:
                 _fail()
@@ -758,12 +983,40 @@ class TemplateReader:
             and node.node.node.name == "now"
         ):
             return Value("clock", constant=node.attr, numeric=True)
+        if self._path(node) is None and (table := self._lookup_table(node)):
+            # Nachschlagen in einer festen Liste: ``befehle[taste]``
+            value = self._value(table, variables, depth + 1)
+            if value.kind != "var":
+                _fail()
+            p = self._p
+            return Value(
+                "var",
+                p.t("v_match", x=value.dative),
+                p.t("v_match_dat", x=value.dative),
+                p.t("v_match_short", x=value.short.strip("[]")),
+            )
         path = self._path(node)
         if path is not None:
             return self._from_path(path)
         if isinstance(node, nodes.Call):
             return self._value_call(node, variables, depth)
         _fail()
+
+    @staticmethod
+    def _lookup_table(node: nodes.Node) -> nodes.Node | None:
+        """Der Schlüssel in ``x[schlüssel]`` oder ``x.get(schlüssel, …)``."""
+        if isinstance(node, nodes.Getitem) and isinstance(node.arg, (nodes.Name, nodes.Getattr)):
+            return node.arg if isinstance(node.node, (nodes.Name, nodes.Dict)) else None
+        if (
+            isinstance(node, nodes.Call)
+            and isinstance(node.node, nodes.Getattr)
+            and node.node.attr == "get"
+            and isinstance(node.node.node, (nodes.Name, nodes.Dict))
+            and node.args
+            and isinstance(node.args[0], (nodes.Name, nodes.Getattr))
+        ):
+            return node.args[0]
+        return None
 
     @staticmethod
     def _as_number(value: Value) -> Value:
@@ -848,6 +1101,9 @@ class TemplateReader:
             return self._simple("trigger", "v_old_state")
         if path == ["trigger", "to_state", "attributes", "friendly_name"]:
             return self._simple("name", "v_trigger_name")
+        if len(path) == 3 and path[:2] == ["repeat", "item"]:
+            p, x = self._p, self._p.quote(path[2])
+            return Value("var", *(p.t(f"v_item_part{end}", x=x) for end in ("", "_dat", "_short")))
         if path == ["repeat", "item"]:
             return self._simple("var", "v_item")
         if path[0] in self._p.constants:

@@ -6,7 +6,7 @@ Hausbuch ("house book") reads your Home Assistant installation and writes a manu
 works, **where** it is programmed and **why** it was built that way. For yourself in two years, and for anyone who has to
 take over your smart home.
 
-> **Early test version (0.5.0).** Checked in test installations with made-up data, not yet widely in real homes.
+> **Early test version (0.5.1).** Checked in test installations with made-up data, not yet widely in real homes.
 > Make a backup before installing.
 
 ![Start page](docs/images/startseite.webp)

@@ -289,27 +289,45 @@ def fixed_variables(config: Any) -> dict[str, Any]:
     return {str(k): v for k, v in found.items() if k not in conflicts and _is_fixed(v)}
 
 
-def constant_variables(config: Any) -> dict[str, Any]:
-    """Variablen, deren Wert schon in der Konfiguration feststeht, etwa Blueprint-Einstellungen.
+def constant_variables(
+    config: Any, kind: str = "automation"
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """Variablen, die für den ganzen Ablauf feststehen, etwa Blueprint-Einstellungen.
 
-    Alles mit einer Vorlage darin, mehrfach verschieden Gesetztes und Antworten von Aktionen
-    zählt nicht.
+    Geliefert werden die festen Werte und die Vorlagen, die sich vielleicht daraus berechnen
+    lassen. Es zählt nur, was vor allem anderen gesetzt wird. Was unterwegs neu gesetzt wird
+    oder eine Antwort aufnimmt, bleibt außen vor. Vorgaben eines Skripts zählen nicht, denn der
+    Aufrufer darf sie überschreiben; die ersten Schritte des Skripts gelten dagegen immer.
     """
-    found: dict[str, Any] = {}
-    open_names: set[str] = set()
+    if not isinstance(config, Mapping):
+        return {}, {}
+    first: list[Any] = []
+    if kind == "automation":
+        first += [config.get("trigger_variables"), config.get("variables")]
+    steps = config.get("sequence") or config.get("actions") or config.get("action") or ()
+    for step in steps if isinstance(steps, (list, tuple)) else (steps,):
+        if not isinstance(step, Mapping) or "variables" not in step:
+            break
+        if step.get("enabled", True) is not True:
+            break
+        first.append(step["variables"])
+    fields = config.get("fields")
+    values: dict[str, Any] = {}
+    for variables in first:
+        if isinstance(variables, Mapping):
+            values |= variables
+    counts: dict[str, int] = {}
 
     def visit(node: Any, depth: int) -> None:
         if depth > 40:
             return
         if isinstance(node, Mapping):
             if isinstance(answer := node.get("response_variable"), str):
-                open_names.add(answer)
+                counts[answer] = counts.get(answer, 0) + 2
             for name in ("variables", "trigger_variables"):
                 variables = node.get(name)
-                for key, value in variables.items() if isinstance(variables, Mapping) else ():
-                    if (key in found and found[key] != value) or _has_template(value):
-                        open_names.add(key)
-                    found[key] = value
+                for key in variables if isinstance(variables, Mapping) else ():
+                    counts[key] = counts.get(key, 0) + 1
             for key, value in node.items():
                 if key not in ("data", "service_data", "variables", "trigger_variables"):
                     visit(value, depth + 1)
@@ -318,7 +336,13 @@ def constant_variables(config: Any) -> dict[str, Any]:
                 visit(value, depth + 1)
 
     visit(config, 0)
-    return {str(k): v for k, v in found.items() if k not in open_names}
+    if kind != "automation" and isinstance(fields, Mapping):
+        # Ein Schritt, der eine Angabe überschreibt, rechnet meist mit ihr weiter.
+        values = {k: v for k, v in values.items() if k not in fields}
+    once = {str(k): v for k, v in values.items() if counts.get(k) == 1}
+    fixed = {k: v for k, v in once.items() if not _has_template(v)}
+    derived = {k: v for k, v in once.items() if isinstance(v, str) and k not in fixed}
+    return fixed, derived
 
 
 def _has_template(value: Any) -> bool:
