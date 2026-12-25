@@ -133,6 +133,9 @@ class TemplateReader:
             if isinstance(node, nodes.Assign) and isinstance(node.target, nodes.Name):
                 variables[node.target.name] = node.node
                 continue
+            if isinstance(node, nodes.If) and (shown := self._choice_text(node, variables)):
+                out.append(shown)
+                continue
             if not isinstance(node, nodes.Output):
                 out.append(gap)
                 complete = False
@@ -155,6 +158,25 @@ class TemplateReader:
         text = "".join(out).replace("[[", "[").replace("]]", "]")
         # Mehrere Lücken hintereinander sagen nicht mehr als eine.
         return re.sub(rf"{re.escape(gap)}(?:\s*{re.escape(gap)})+", gap, text), complete
+
+    def _choice_text(self, node: nodes.If, variables: dict[str, nodes.Node]) -> str:
+        """``{% if %}`` mitten in einem Text, oder nichts, wenn es unlesbar ist."""
+        try:
+            chosen = self._if_as_expression(node)
+            if (fixed := self._fixed_choice(chosen)) is not None:
+                return fixed
+            shown = self._describe(chosen, variables, 0)
+        except Exception:  # noqa: BLE001 - unlesbare Vorlagen bleiben Code
+            return ""
+        return shown if shown.startswith("[") else self._p.t("template_in_text", x=shown)
+
+    def _fixed_choice(self, node: nodes.Node) -> str | None:
+        """Text des Zweigs, der mit den festen Einstellungen gilt."""
+        while isinstance(node, nodes.CondExpr) and node.expr2 is not None:
+            if (holds := self._verdict(node.test, 0)) is None:
+                return None
+            node = node.expr1 if holds else node.expr2
+        return self._fixed_text(node)
 
     def _fixed_text(self, node: nodes.Node) -> str | None:
         try:
@@ -185,7 +207,7 @@ class TemplateReader:
                             _fail()
                         continue
                     found.append(part)
-            elif isinstance(node, nodes.If) and len(tree.body) == 1:
+            elif isinstance(node, nodes.If):
                 found.append(self._if_as_expression(node))
             else:
                 _fail()
@@ -193,9 +215,46 @@ class TemplateReader:
             _fail()
         return found[0], variables
 
+    def _if_as_expression(self, node: nodes.If) -> nodes.Node:
+        """``{% if x %}a{% else %}b{% endif %}`` als Ausdruck ``a if x else b``."""
+        try:
+            return self._yes_no_block(node)
+        except Unsupported:
+            pass
+        other: nodes.Node = self._branch(node.else_)
+        for inner in reversed(node.elif_):
+            other = nodes.CondExpr(inner.test, self._branch(inner.body), other)
+        return nodes.CondExpr(node.test, self._branch(node.body), other)
+
+    def _branch(self, body: list[nodes.Node]) -> nodes.Node:
+        """Die eine Ausgabe eines Zweigs. Unlesbares fällt erst auf, wenn es gebraucht wird."""
+        parts: list[nodes.Node] = []
+        for node in body:
+            if isinstance(node, nodes.If):
+                parts.append(self._if_as_expression(node))
+            elif isinstance(node, nodes.Output):
+                parts += [
+                    x
+                    for x in node.nodes
+                    if not (isinstance(x, nodes.TemplateData) and not x.data.strip())
+                ]
+            else:
+                return nodes.Name("?", "load")
+        if len(parts) != 1:
+            return nodes.Name("?", "load")
+        if not isinstance(parts[0], nodes.TemplateData):
+            return parts[0]
+        text = parts[0].data.strip()
+        fixed: Any = {"True": True, "False": False}.get(text, text)
+        if re.fullmatch(r"-?\d+", text):
+            fixed = int(text)
+        elif re.fullmatch(r"-?\d+\.\d+", text):
+            fixed = float(text)
+        return nodes.Const(fixed)
+
     @staticmethod
-    def _if_as_expression(node: nodes.If) -> nodes.Node:
-        """``{% if x %}true{% else %}false{% endif %}`` als Ausdruck."""
+    def _yes_no_block(node: nodes.If) -> nodes.Node:
+        """``{% if x %}true{% else %}false{% endif %}`` ist einfach ``x``."""
 
         def constant(body: list[nodes.Node]) -> str:
             if len(body) != 1 or not isinstance(body[0], nodes.Output):
@@ -423,7 +482,21 @@ class TemplateReader:
         except Exception:  # noqa: BLE001
             return False
 
+    def is_joined(self, template: str) -> bool:
+        """Ob die Bedingung aus mehreren Teilen besteht."""
+        try:
+            node = self._single(template)[0]
+        except Exception:  # noqa: BLE001
+            return False
+        while isinstance(node, nodes.Not):
+            node = node.node
+        return isinstance(node, (nodes.And, nodes.Or))
+
     def _gives_bool(self, node: nodes.Node) -> bool:
+        if isinstance(node, nodes.Name):
+            return node.name in self._p.flags
+        if isinstance(node, nodes.Filter):
+            return node.name == "bool"
         if isinstance(node, (nodes.And, nodes.Or)):
             return self._gives_bool(node.left) and self._gives_bool(node.right)
         if isinstance(node, nodes.Call) and isinstance(node.node, nodes.Name):
@@ -558,6 +631,8 @@ class TemplateReader:
             value = self._value(node.node, variables, depth + 1)
             if value.kind == "state" and value.entity.split(".")[0] in _BOOLEAN_DOMAINS:
                 return p.state_clause(value.entity, ["on"], negate)
+            if value.kind == "var":
+                return p.t("var_false" if negate else "var_true", s=value.nominative)
             _fail()
         if isinstance(node, nodes.Call) and isinstance(node.node, nodes.Name):
             return self._call(node.node.name, node, negate, variables, depth)
@@ -580,10 +655,28 @@ class TemplateReader:
         missing = (node.name == "none") != negate
         if self._path(node.node) == ["wait", "trigger"]:
             return p.t("wait_none" if missing else "wait_some")
+        if said := self._never_ran(node.node, missing, variables):
+            return said
         value = self._value(node.node, variables, depth + 1)
         if value.kind not in ("var", "attr"):
             _fail()
         return p.t("var_missing" if missing else "var_given", s=value.nominative)
+
+    def _never_ran(
+        self, node: nodes.Node, missing: bool, variables: dict[str, nodes.Node]
+    ) -> str | None:
+        """Noch nie gelaufen, oder der Auslöser hatte vorher keinen Wert."""
+        p, path = self._p, self._path(node)
+        if path in (["trigger", "from_state"], ["trigger", "to_state"]):
+            which = "before" if path[1] == "from_state" else "after"
+            return p.t(f"{which}_missing" if missing else f"{which}_given")
+        name = p.t("this_routine") if path == ["this", "attributes", "last_triggered"] else ""
+        if path is None and isinstance(node, nodes.Call) and len(node.args) == 2:
+            with contextlib.suppress(Unsupported):
+                entity, attribute = (self._constant(x, variables) for x in node.args)
+                if attribute == "last_triggered" and self._is_entity(entity):
+                    name = p.entity(entity)
+        return p.t("ran_never" if missing else "ran_once", x=name) if name else None
 
     def _amount(self, node: nodes.Node, variables: dict[str, nodes.Node], depth: int):
         """Das Gezählte in ``x | length``: Satzteile für „etwas da“ und „nichts da“."""
@@ -709,6 +802,17 @@ class TemplateReader:
         if self._path(node.expr) == ["repeat", "index"] and op in ("eq", "ne"):
             if self._constant(node.ops[0].expr, variables) == 1:
                 return p.t("pass_first" if (op == "eq") != negate else "pass_later")
+        if self._path(node.expr) == ["repeat", "index"]:
+            return self._pass(op, self._constant(node.ops[0].expr, variables), negate)
+        states = [["trigger", "from_state", "state"], ["trigger", "to_state", "state"]]
+        if (
+            op in ("eq", "ne")
+            and sorted([self._path(node.expr) or [], self._path(node.ops[0].expr) or []]) == states
+        ):
+            return p.t("value_changed" if (op == "ne") != negate else "value_same")
+        if op in ("eq", "ne") and node.ops[0].expr == nodes.Const(None):
+            if said := self._never_ran(node.expr, (op == "eq") != negate, variables):
+                return said
         left = self._value(node.expr, variables, depth + 1)
         right = self._value(node.ops[0].expr, variables, depth + 1)
         if left.kind == "const" and right.kind == "var" and op in ("in", "notin"):
@@ -757,6 +861,16 @@ class TemplateReader:
         if op in ("in", "notin"):
             if right.kind != "const" or not isinstance(right.constant, list) or as_number:
                 _fail()
+            if left.kind == "var" and not all(isinstance(x, str) for x in right.constant):
+                # ``daten in [1, [1]]`` meint zweimal dasselbe.
+                flat = [x[0] if isinstance(x, list) and len(x) == 1 else x for x in right.constant]
+                flat = list(dict.fromkeys(flat))
+                if not flat or not all(isinstance(x, (str, int, float)) for x in flat):
+                    _fail()
+                shown = [p.plain_value(x) for x in flat]
+                if op == "notin":
+                    return p.none_of("attr_is", left.nominative, shown)
+                return p.t("attr_is", s=left.nominative, x=p.join(shown, "or"))
             if not right.constant or not all(isinstance(x, str) for x in right.constant):
                 _fail()
             return self._matches(left, right.constant, op == "notin")
@@ -800,7 +914,11 @@ class TemplateReader:
 
     def _moment(self, node: nodes.Node, variables: dict[str, nodes.Node]) -> str | None:
         """Zeitpunkt aus einer Entität oder ``now``; Umrechnungen ändern daran nichts."""
+        converted = False
         for _round in range(8):
+            converted |= isinstance(node, (nodes.Call, nodes.Filter)) and (
+                getattr(node, "name", "") or getattr(node.node, "name", "")
+            ) in ("as_timestamp", "as_datetime")
             if isinstance(node, nodes.Name) and node.name in variables:
                 node = variables[node.name]
             elif self._is_now(node):
@@ -831,6 +949,13 @@ class TemplateReader:
         path = self._path(node)
         if path == ["this", "attributes", "last_triggered"]:
             return p.t("m_own_run")
+        if (
+            path
+            and len(path) == 4
+            and path[0] == "states"
+            and path[3] in ("last_reported", "last_updated")
+        ):
+            return p.t("m_report", x=p.entity(f"{path[1]}.{path[2]}"))
         try:
             value = self._value(node, variables, 0)
         except Unsupported:
@@ -843,7 +968,19 @@ class TemplateReader:
                 return p.t("m_entity", x=p.entity(value.entity))
             if attribute == "last_triggered":
                 return p.t("m_run", x=p.entity(value.entity))
+            if converted:
+                return p.t("m_attr", x=value.dative).replace(" in dem ", " im ")
         return None
+
+    def _pass(self, op: str, number: Any, negate: bool) -> str:
+        """``repeat.index >= 18``: der wievielte Durchgang gerade läuft."""
+        if type(number) is not int:
+            _fail()
+        op = _INVERT[op] if negate else op
+        if op in ("gt", "lteq"):
+            number, op = number + 1, {"gt": "gteq", "lteq": "lt"}[op]
+        key = {"eq": "pass_is", "ne": "pass_not", "gteq": "pass_from", "lt": "pass_before"}.get(op)
+        return self._p.t(key, n=number) if key else _fail()
 
     def _length(self, node: nodes.Node, variables: dict[str, nodes.Node]) -> str | None:
         """Dauer in Worten: ``45 * 60``, ``timedelta(hours=4)`` oder ein Helfer in Sekunden."""
@@ -919,7 +1056,9 @@ class TemplateReader:
             clause = p.t("trigger_was", x=p.trigger_ids(wanted))
             return p.t("not_true", x=clause) if negate else clause
         if left.kind in ("attr", "trigger", "var"):
-            names = [p.state_name("", x) for x in wanted]
+            # Nur Zustände haben eine Übersetzung. Die Taste „off“ heißt wirklich so.
+            state = left.kind == "trigger"
+            names = [p.state_name("", x) if state else p.plain_value(x) for x in wanted]
             if negate:
                 return p.none_of("attr_is", left.nominative, names)
             return p.t("attr_is", s=left.nominative, x=p.join(names, "or"))
@@ -1002,6 +1141,8 @@ class TemplateReader:
         if depth > MAX_DEPTH:
             _fail()
         if isinstance(node, nodes.CondExpr) and node.expr2 is not None:
+            if (fixed := self._verdict(node.test, 0)) is not None:
+                return self._describe(node.expr1 if fixed else node.expr2, variables, depth + 1)
             return p.t(
                 "v_choice",
                 a=self._describe(node.expr1, variables, depth + 1),
@@ -1130,8 +1271,19 @@ class TemplateReader:
                 _fail()
             rest = {k: v for k, v in variables.items() if k != node.name}
             return self._value(variables[node.name], rest, depth + 1)
+        if (
+            isinstance(node, nodes.Filter)
+            and node.name in ("max", "min")
+            and not node.args
+            and not node.kwargs
+            and isinstance(node.node, (nodes.List, nodes.Tuple))
+        ):
+            return self._extreme(node.name, node.node.items, variables, depth)
         if isinstance(node, nodes.Filter) and node.node is not None:
             inner = self._value(node.node, variables, depth + 1)
+            if node.name == "abs" and inner.numeric and inner.kind not in ("const", "clock"):
+                words = (inner.nominative, inner.dative, inner.short)
+                return Value("sum", *(self._p.t("v_abs", x=x) for x in words), numeric=True)
             if node.name in _PASS_FILTERS:
                 if node.name in ("float", "int", "round"):
                     if inner.kind in ("clock", "const", "name", "trigger_id"):
@@ -1162,11 +1314,12 @@ class TemplateReader:
             if value.kind != "var":
                 _fail()
             p = self._p
+            shown = self._pairs_of(node, variables)
             return Value(
                 "var",
-                p.t("v_match", x=value.dative),
-                p.t("v_match_dat", x=value.dative),
-                p.t("v_match_short", x=value.short.strip("[]")),
+                p.t("v_match", x=value.dative) + shown,
+                p.t("v_match_dat", x=value.dative) + shown,
+                p.t("v_match_short", x=value.short.strip("[]") + shown),
             )
         path = self._path(node)
         if path is not None:
@@ -1174,6 +1327,51 @@ class TemplateReader:
         if isinstance(node, nodes.Call):
             return self._value_call(node, variables, depth)
         _fail()
+
+    def _extreme(
+        self, name: str, items: list[nodes.Node], variables: dict[str, nodes.Node], depth: int
+    ) -> Value:
+        """``[a, b] | max``."""
+        p = self._p
+        values = [self._value(x, variables, depth + 1) for x in items]
+        if len(values) < 2 or not all(v.numeric and v.kind not in ("clock", "age") for v in values):
+            _fail()
+        words = [p.number(v.constant) if v.kind == "const" else v.short for v in values]
+        text = p.t(f"v_{name}" + ("" if len(values) == 2 else "_many"), x=p.join(words))
+        return Value("sum", text, text, text, numeric=True)
+
+    def _pairs_of(self, node: nodes.Node, variables: dict[str, nodes.Node]) -> str:
+        """Die Liste hinter ``{"a": 1}[x]`` ausschreiben, wenn sie kurz und fest ist."""
+        p = self._p
+        other: Any = None
+        if isinstance(node, nodes.Call):
+            table = node.node.node if isinstance(node.node, nodes.Getattr) else None
+            with contextlib.suppress(Unsupported):
+                other = self._constant(node.args[1], variables) if len(node.args) == 2 else None
+        else:
+            table = node.node if isinstance(node, nodes.Getitem) else None
+        if isinstance(table, nodes.Name):
+            table = variables.get(table.name) or p.constants.get(table.name)
+        if isinstance(table, nodes.Dict):
+            try:
+                pairs = [
+                    (self._constant(x.key, variables), self._constant(x.value, variables))
+                    for x in table.items
+                ]
+            except Unsupported:
+                return ""
+        elif isinstance(table, dict):
+            pairs = list(table.items())
+        else:
+            return ""
+        if not pairs or any(isinstance(v, (dict, list)) for _k, v in pairs):
+            return ""
+        if len(pairs) > 8:
+            return f" ({p.t('table_long', n=len(pairs))})"
+        shown = [f"{p.plain_value(k)} → {p.plain_value(v)}" for k, v in pairs]
+        if other is not None:
+            shown.append(p.t("table_else", x=p.plain_value(other)))
+        return f" ({', '.join(shown)})"
 
     @staticmethod
     def _is_now(node: nodes.Node) -> bool:
@@ -1327,7 +1525,7 @@ class TemplateReader:
         if path == ["trigger", "entity_id"]:
             return self._simple("name", "v_trigger_entity")
         if path == ["trigger", "id"]:
-            return Value("trigger_id")
+            return Value("trigger_id", short=self._p.t("v_trigger_id"))
         _fail()
 
     def _deep(self, path: list[str]) -> Any:
@@ -1359,6 +1557,8 @@ class TemplateReader:
                 inner = self._value(node.args[0], variables, depth + 1)
                 if inner.kind in ("state", "attr", "trigger", "sum"):
                     return self._as_number(inner)
+            elif name in ("max", "min") and len(node.args) > 1:
+                return self._extreme(name, node.args, variables, depth)
             elif name == "now" and not node.args:
                 return Value("clock", short=p.t("v_now_short"), constant="now")
             _fail()

@@ -12,7 +12,7 @@ import uuid
 
 from homeassistant.util import dt as dt_util
 
-from .analyse import build, chapters as chapter_rules, moved
+from .analyse import build, chapters as chapter_rules, emergency, moved
 from .analyse.graph import Graph
 from .store import BookData
 
@@ -275,6 +275,28 @@ def save_access(user: dict[str, Any], key: str | None, entry: Mapping[str, str] 
     return edit
 
 
+def save_emergency(user: dict[str, Any], key: str, text: str) -> Edit:
+    """Antwort auf der Notfallseite. Ein leerer Text löscht sie."""
+    if key not in emergency.KEYS:
+        raise NotFound(key)
+
+    def edit(data: BookData) -> None:
+        answers = user.setdefault("emergency", {})
+        if text:
+            answers[key] = {"text": text, "date": dt_util.now().isoformat()}
+        else:
+            answers.pop(key, None)
+        _refresh_emergency(data.book, user)
+        data.refresh()
+
+    return edit
+
+
+def _refresh_emergency(book: dict[str, Any], user: Mapping[str, Any]) -> None:
+    if page := book.get("emergency"):
+        page["own"] = emergency.own(user, book["meta"]["language"])
+
+
 def delete_user_data(user: dict[str, Any]) -> Edit:
     """Alles vergessen, was der Nutzer geschrieben hat. Kapitel baut der nächste Lauf neu."""
 
@@ -292,6 +314,7 @@ def delete_user_data(user: dict[str, Any]) -> Edit:
         book["meta"]["counts"]["finding"] = len(book["findings"])
         book["orphans"] = []
         book.setdefault("access", {})["own"] = []
+        _refresh_emergency(book, user)
         book["closed_questions"] = []
         data.refresh()
 

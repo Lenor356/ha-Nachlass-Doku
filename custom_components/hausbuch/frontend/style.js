@@ -27,6 +27,7 @@ body{margin:0;color:var(--ink);font:10.5pt/1.5 Roboto,"Noto Sans","Segoe UI",san
 h1,h2,h3,h4{font-family:"Iowan Old Style","Palatino Linotype",Palatino,"Noto Serif",Georgia,serif;line-height:1.2;break-after:avoid;margin:0}
 h1{font-size:28pt;margin:8mm 0 4mm}h2{font-size:19pt}h3{font-size:12.5pt;margin:5mm 0 1.5mm}h4{font-size:10.5pt;margin:2mm 0 1mm}
 p{margin:0 0 2mm;orphans:3;widows:3;overflow-wrap:anywhere;white-space:pre-line}
+.blank{height:26mm;border:.3mm solid var(--wire);border-radius:2mm}article.emergency .part{break-inside:avoid}article.emergency ol li{margin-bottom:1.5mm}
 .title{break-after:page;padding-top:18mm}.title .house{width:100%;height:auto}.title p{max-width:140mm;font-size:12pt}
 .toc{break-after:page}.toc ol{padding-left:9mm}.toc li{padding:1mm 0 1mm 1mm}.toc dl{margin-top:10mm;display:grid;grid-template-columns:55mm 1fr;gap:1.5mm}.toc dd{margin:0}
 article{break-before:page}.toc+article{break-before:auto}
@@ -246,6 +247,7 @@ label{font-size:.9rem;color:var(--ink2);display:grid;gap:5px}label>*{color:var(-
 .also{display:grid;gap:8px;margin-top:6px}.also small,.also small a{color:var(--ink2)}.rbody h3{font-size:1rem;margin:4px 0 0}
 .snote{border-left:3px solid var(--good);padding-left:12px;margin-top:4px}
 .hints{border-left:3px solid var(--line);padding-left:14px;color:var(--ink2);display:grid;gap:4px}.proof summary{font-size:.88rem;padding:4px 0}.proof .limits{font-size:.92rem;color:var(--ink2)}.ai>span{max-width:86ch}.privacy{margin-top:4px}
+.todo{display:grid;gap:10px;max-width:72ch;padding-left:1.4em}.todo li::marker{font-weight:600;color:var(--ink2)}.emergency>section{margin-top:34px}.emergency .ask .prose{margin:6px 0}.inputs dd.bad{display:flex;gap:8px;font-weight:500}.inputs dd.bad .ic{color:var(--warm)}
 .inputs{display:grid;grid-template-columns:minmax(90px,220px) minmax(0,1fr);gap:5px 18px;font-size:.93rem}.inputs dt{color:var(--ink2);overflow-wrap:anywhere}
 .ents{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:.86rem;margin-top:2px}
 .where li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 232px;gap:6px 20px;align-items:center;padding:11px 0;border-top:1px solid var(--line)}.where li:first-child{border:0;padding-top:0}

@@ -61,19 +61,23 @@ function tile(app, c) {
 function howto(app) {
   const { t } = app;
   app.dialog(t("home.how"), () => h("div", { class: "howto" }, [1, 2, 3].map((n) => h("section", {}, h("h3", {}, t(`how.${n}`)), h("p", {}, t(`how.${n}t`)))),
-    h("dl", {}, ["rule", "owner", "ai", "ai_guess"].map((o) => [h("dt", {}, origin(app, o)), h("dd", {}, t(`origin.${o}_t`))]))));
+    h("dl", {}, ["rule", "owner", "ai", "ai_guess"].map((o) => [h("dt", {}, origin(app, o)), h("dd", {}, t(`origin.${o}_t`))])),
+    h("section", {}, h("h3", {}, t("how.words")), h("dl", {}, [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [h("dt", {}, t(`how.w${n}`)), h("dd", {}, t(`how.w${n}t`))])))));
 }
+
+/** So viele Fragen zeigt die Übersicht. Eine lange Liste schreckt ab, die Reihenfolge steht schon fest. */
+const FIRST = 5;
 
 function questionDeck(app) {
   const { t } = app;
   const box = h("div", { class: "deck" });
   const show = (focus) => {
-    const qs = app.book.questions;
+    const every = app.book.questions, qs = every.slice(0, FIRST);
     if (!qs.length) { box.replaceChildren(h("p", { class: "none" }, icon("check"), t("q.none"), app.book.closed_questions?.length > 0 && app.link("/hausbuch/questions", {}, t("q.closed_n", { n: app.book.closed_questions.length })))); return; }
     app.ui.q = ((app.ui.q || 0) + qs.length) % qs.length;
     const nav = (d, ic, label) => h("button", { class: "round", type: "button", "aria-label": t(label), "data-k": label, onclick: () => { app.ui.q += d; show(label); } }, icon(ic));
     box.replaceChildren(question(app, qs[app.ui.q], show),
-      h("div", { class: "row pager" }, qs.length > 1 && [nav(-1, "back", "q.prev"), h("span", {}, t("q.count", { at: app.ui.q + 1, n: qs.length })), nav(1, "right", "q.next")], qs.length > 1 && app.link("/hausbuch/questions", {}, t("home.see_all"))));
+      h("div", { class: "row pager" }, qs.length > 1 && [nav(-1, "back", "q.prev"), h("span", {}, t("q.count", { at: app.ui.q + 1, n: qs.length })), nav(1, "right", "q.next")], every.length > 1 && app.link("/hausbuch/questions", {}, t("home.see_n", { n: every.length }))));
     if (typeof focus === "string") box.querySelector(`[data-k="${focus}"]`)?.focus();
   };
   show();
@@ -110,16 +114,18 @@ function home(app) {
   };
   fill();
   const pick = (c) => { app.ui.color = c; fill(); h2.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" }); h2.focus({ preventScroll: true }); };
-  const fs = book.findings.filter((f) => !f.ignored).sort((a, b) => rankSev(a) - rankSev(b));
+  const fs = book.findings.filter((f) => !f.ignored).sort((a, b) => rankSev(a) - rankSev(b) || effect(a) - effect(b));
   const partial = book.coverage.filter((c) => c.status !== "ok").length;
   const full = status.save_failed || status.last_error === "save_failed";
   const err = full ? null : status.last_error, quit = err === "cancelled" || err === "ai_cancelled", soft = quit || String(err).startsWith("ai:");
   const notice = err ? h("div", { class: `notice${soft ? "" : " bad"}` }, icon(soft ? "info" : "warn"), h("div", {}, t(err === "cancelled" ? "error.stopped" : err === "ai_cancelled" ? "error.ai_stopped" : soft ? "error.ai" : "error.old", { date: t.date(m.created) }), !quit && errorBox(app)), button(t("retry"), () => askRun(app)))
     : !m.complete && h("div", { class: "notice" }, icon("info"), h("div", {}, h("b", {}, t("cov.incomplete")), h("p", {}, t("cov.incomplete_t", { n: Math.max(1, partial) }))), button(t("cov.see"), () => { const el = page.querySelector("#coverage"); el.scrollIntoView(); }));
+  const missing = (book.emergency?.own || []).filter((x) => !x.text).length;
   const page = h("div", { class: "home" }, full && h("div", { class: "notice bad", role: "alert" }, icon("warn"), h("div", {}, h("b", {}, t("save.failed")), h("p", {}, t("save.failed_t"))), app.link("/config/logs", { class: "btn" }, t("error.logs"))),
     status.backups?.length > 0 && h("div", { class: "notice" }, icon("info"), h("div", {}, h("b", {}, t("save.backup")), h("p", {}, t("save.backup_t")), status.backups.map((x) => h("p", {}, h("code", {}, x))))),
     notice,
     book.orphans?.length > 0 && h("div", { class: "notice" }, icon("info"), h("div", {}, h("b", {}, t("own.orphans_n", { n: book.orphans.length })), h("p", {}, t("own.orphans_t"))), app.link("/hausbuch/texts", { class: "btn" }, t("own.see"))),
+    missing > 0 && h("div", { class: "notice" }, icon("info"), h("div", {}, h("b", {}, t("em.todo", { n: missing })), h("p", {}, t("em.todo_t"))), app.link("/hausbuch/emergency", { class: "btn" }, t("em.fill"))),
     h("section", { class: "hero" }, h("div", { class: "intro" }, h("h1", {}, m.location ? t("home.title", { name: m.location }) : t("home.title0")),
       book.overview?.text ? prose(app, book.overview, "lead") : h("p", { class: "prose lead" }, t("home.lead")),
       h("p", { class: "facts" }, t(book.overview?.text ? "home.asof" : "home.counts", { logic: (n.automation || 0) + (n.script || 0), areas: n.area || 0, devices: n.device || 0, date: t.date(m.created) })),
@@ -127,7 +133,7 @@ function home(app) {
     houseMap(app, book.chapters, pick)),
     h("div", { class: "h2row" }, h2, reset), tiles,
     h("div", { class: "cols" },
-      h("section", {}, h("h2", {}, t("nav.questions")), book.questions.length > 0 && h("p", { class: "sub" }, t("q.lead")), questionDeck(app)),
+      h("section", {}, h("h2", {}, t("nav.questions")), book.questions.length > 0 && h("p", { class: "sub" }, t("q.lead"), book.questions.length > FIRST && ` ${t("home.five")}`), questionDeck(app)),
       h("div", {},
         h("section", {}, h("div", { class: "h2row" }, h("h2", {}, t("nav.changes")), book.changes.length > 4 && app.link("/hausbuch/changes", {}, t("home.see_all"))),
           book.changes.length ? h("div", { class: "brief" }, book.changes.slice(0, 4).map((c) => change(app, c, true))) : noChanges(app)),
@@ -137,6 +143,9 @@ function home(app) {
   return page;
 }
 const noChanges = (app) => { const first = app.book.meta.first_run ?? !app.book.meta.compared_to; return h("p", { class: "none" }, icon(first ? "info" : "check"), app.t(first ? "c.first" : "c.none")); };
+/** Befunde nach ihrer Folge: 0 geht gerade nicht, 1 könnte Ärger machen, 2 könnte aufgeräumt werden. */
+const EFFECT = { app_down: 0, source_down: 0, unavailable: 0, broken: 0, missing_entity: 0, disabled_target: 0, no_message: 0, unknown_hub: 0, disabled: 2, never: 2, unused_helper: 2, no_effect: 2 };
+const effect = (f) => EFFECT[f.rule] ?? 1;
 const rankSev = (f) => ({ warning: 0, hint: 1 })[f.severity] ?? 2;
 
 // ---- Räume
@@ -344,7 +353,7 @@ function findings(app) {
   const { t, book } = app;
   const open = book.findings.filter((f) => !f.ignored), hidden = book.findings.filter((f) => f.ignored);
   return h("div", {}, head(t("nav.findings"), t("f.lead")), !open.length && h("p", { class: "none" }, icon("check"), t("f.none")),
-    ["warning", "hint", "info"].map((s) => { const l = open.filter((f) => rankSev(f) === rankSev({ severity: s })); return l.length ? h("section", {}, h("h2", {}, t(`f.${s}`), " ", h("span", { class: "cnt" }, l.length)), chunked(app, l, (f) => finding(app, f), { size: 25, cls: "stack" })) : null; }),
+    ["now", "risk", "tidy"].map((s, i) => { const l = open.filter((f) => effect(f) === i); return l.length ? h("section", {}, h("h2", {}, t(`f.${s}`), " ", h("span", { class: "cnt" }, l.length)), h("p", { class: "sub" }, t(`f.${s}_t`)), chunked(app, l, (f) => finding(app, f), { size: 25, cls: "stack" })) : null; }),
     hidden.length > 0 && h("details", { class: "quietbox", open: app.ui.open.has("ign"), ontoggle: (e) => app.ui.open[e.target.open ? "add" : "delete"]("ign") }, h("summary", {}, t("f.ignored", { n: hidden.length })), chunked(app, hidden, (f) => finding(app, f), { size: 25, cls: "stack" })));
 }
 function changes(app) {
@@ -451,6 +460,34 @@ function access(app) {
       h("p", { class: "none" }, t("ac.apps"))]);
 }
 
+// ---- Notfall
+function answerDialog(app, item) {
+  const { t } = app;
+  app.dialog(item.question, (shut) => {
+    const text = h("textarea", { rows: 6, maxlength: 4000, "aria-label": item.question });
+    text.value = item.text || "";
+    const go = h("button", { class: "btn main", type: "submit" }, t("save"));
+    return h("form", { class: "form", onsubmit: async (e) => { e.preventDefault(); go.disabled = true; if (await app.save("emergency/save", { key: item.key, text: text.value.trim() })) { shut(); app.toast(t("saved")); await app.reload(); } else go.disabled = false; } },
+      h("p", { class: "sub" }, item.hint), text, h("div", { class: "row" }, go, button(t("cancel"), shut, "quiet")));
+  });
+}
+
+function emergency(app) {
+  const { t, book } = app, e = book.emergency;
+  if (!e) return h("div", {}, head(t("nav.emergency"), t("em.lead")), h("p", { class: "none" }, t("ac.old")));
+  const down = book.findings.filter((f) => !f.ignored && ["app_down", "source_down"].includes(f.rule));
+  const missing = e.own.filter((x) => !x.text).length;
+  return h("div", { class: "emergency" }, head(t("nav.emergency"), t("em.lead")),
+    h("div", { class: "row" }, app.link("/hausbuch/print", { class: "btn main" }, icon("print"), t("p.title")), app.link("/hausbuch/access", { class: "btn" }, t("em.keys"))),
+    down.length > 0 && h("section", {}, h("h2", {}, t("em.now")), h("ul", { class: "brief" }, down.map((f) => h("li", { class: "s-warning" }, icon("warn", "sev"), app.link("/hausbuch/findings", {}, f.title))))),
+    h("section", {}, h("h2", {}, t("em.steps")), h("p", { class: "sub" }, t("em.steps_t")), h("ol", { class: "todo" }, e.steps.map((x) => h("li", {}, x)))),
+    h("section", {}, h("h2", {}, t("em.own")), h("p", { class: "sub" }, t("em.own_t")),
+      h("div", { class: "stack" }, e.own.map((x) => h("div", { class: `question ask${x.text ? " full" : ""}` }, h("h3", {}, x.question), x.text ? h("p", { class: "prose" }, x.text) : h("p", { class: "none" }, x.hint),
+        h("div", { class: "row" }, button(t(x.text ? "edit" : "em.fill"), () => answerDialog(app, x), x.text ? "quiet" : "", "pen", { "aria-label": `${t(x.text ? "edit" : "em.fill")}: ${x.question}` }))))),
+      !missing && h("p", { class: "none" }, icon("check"), t("em.done"))),
+    e.facts.length > 0 && h("section", {}, h("h2", {}, t("em.facts")), h("dl", { class: "inputs" }, e.facts.map((f) => [h("dt", {}, f.label), h("dd", { class: f.warn ? "bad" : "" }, f.warn && icon("warn", "sev"), f.text)]))));
+}
+
 // ---- Eigene Texte
 function assignDialog(app, orphan, id) {
   const { t, book } = app;
@@ -493,4 +530,4 @@ function texts(app) {
     h("section", {}, h("h2", {}, t("own.wipe")), h("p", { class: "sub" }, t("own.wipe_lead")), button(t("own.wipe_open"), () => wipeDialog(app), "bad")));
 }
 
-export const pages = { home, rooms, automations, scripts, helpers, energy, yaml, parts, lookup, access, findings, changes, questions, texts };
+export const pages = { home, emergency, rooms, automations, scripts, helpers, energy, yaml, parts, lookup, access, findings, changes, questions, texts };

@@ -42,7 +42,15 @@ def empty_user() -> dict[str, Any]:
     ``about`` hält zu jedem Schlüssel fest, woran sich das Teil nach dem Umbenennen erkennen
     lässt (siehe ``analyse/moved.py``).
     """
-    return {"notes": {}, "answers": {}, "chapters": {}, "ignored": {}, "about": {}, "access": {}}
+    return {
+        "notes": {},
+        "answers": {},
+        "chapters": {},
+        "ignored": {},
+        "about": {},
+        "access": {},
+        "emergency": {},
+    }
 
 
 # ---- Prüfen beim Laden ----------------------------------------------------------------------
@@ -84,6 +92,10 @@ def clean_user(raw: Mapping[str, Any]) -> dict[str, Any]:
     user["access"] = {
         key: {name: str(item.get(name) or "") for name in ("title", "where", "text", "date")}
         for key, item in _dicts(raw.get("access"), "title").items()
+    }
+    user["emergency"] = {
+        key: {"text": str(item["text"]), "date": str(item.get("date") or "")}
+        for key, item in _dicts(raw.get("emergency"), "text").items()
     }
     return user
 

@@ -27,7 +27,7 @@ class Drafts {
   clear() { this.#map.clear(); this.flush(); }
 }
 
-const NAV = ["home", "rooms", "automations", "scripts", "helpers", "energy", "yaml", "parts", "lookup", "access", "findings", "changes"];
+const NAV = ["home", "emergency", "rooms", "automations", "scripts", "helpers", "energy", "yaml", "parts", "lookup", "access", "findings", "changes"];
 /** Zu welchem Reiter eine Objektseite gehört. */
 const HOME_OF = { automation: "automations", script: "scripts", scene: "scripts", helper: "helpers", integration: "parts", app: "parts" };
 

@@ -94,6 +94,7 @@ async function callWS(m) {
       book.access.own = own;
       return { ok: true };
     },
+    "emergency/save": () => { book.emergency.own.find((x) => x.key === m.key).text = m.text; return { ok: true }; },
     ai_estimate: () => ({ calls: 42, chars: 180000, tokens_estimate: 61000 }),
     export: () => ({ filename: "hausbuch.md", mime: "text/markdown", content: "# Hausbuch" }),
   }[act]();

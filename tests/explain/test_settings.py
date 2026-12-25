@@ -267,15 +267,15 @@ def test_lookup_table_and_unreadable_part():
         ],
     }
     result = explain("script", config)
-    assert "[passend zu Angabe ‚Taste‘]" in " ".join(texts(result))
+    assert "[passend zu Angabe ‚Taste‘ (" in " ".join(texts(result))
     half = next(s for s in result["steps"] if s["kind"] == "if")
-    assert "‚a‘ hat und ein weiterer Teil" in half["text"] and half["code"]
+    assert "„a“ hat und ein weiterer Teil" in half["text"] and half["code"]
 
 
 @pytest.mark.parametrize(
     ("template", "german", "english"),
     [
-        ("{{ modus == 'x' }}", "die Angabe ‚Modus‘ den Wert ‚x‘ hat", "Modus"),
+        ("{{ modus == 'x' }}", "die Angabe ‚Modus‘ den Wert „x“ hat", "Modus"),
         ("{{ not modus }}", "die Angabe ‚Modus‘ nicht zutrifft", "is not true"),
         ("{{ modus | length > 0 }}", "die Angabe ‚Modus‘ nicht leer ist", "is not empty"),
         ("{{ modus is defined }}", "die Angabe ‚Modus‘ vorhanden ist", "is present"),

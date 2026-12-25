@@ -873,9 +873,8 @@ def test_chapter_and_house(names) -> None:
     text = engine.explain_chapter(chapter, objects, names, "de")["summary"]
     assert text["origin"] == "rule"
     assert text["text"] == (
-        "‚Licht‘ umfasst 2 Automationen und einen Helfer im Bereich ‚Bad‘. "
-        "Zum Beispiel ‚Flur‘: Schaltet ‚Flurlicht‘ ein. "
-        "Zurzeit abgeschaltet: ‚Alt‘. Eine Frage dazu ist noch offen."
+        "Zum Beispiel ‚Flur‘: Schaltet ‚Flurlicht‘ ein. Zurzeit abgeschaltet: ‚Alt‘. "
+        "‚Licht‘ umfasst 2 Automationen und einen Helfer im Bereich ‚Bad‘. Eine Frage dazu ist noch offen."
     )
     book = {
         "meta": {
@@ -1016,13 +1015,13 @@ def test_chapter_operation_keeps_its_own_quotes(names) -> None:
     }
     objects = {"automation.a": {"kind": "automation", "name": "A"}}
     text = engine.explain_chapter(chapter, objects, names, "de")["summary"]["text"]
-    assert text.endswith(
+    assert text.startswith(
         "Bedienung: Im Dashboard „Haus Tafel“ auf der Seite „Licht“; "
         "Schalter „Urlaub“ in Home Assistant."
     )
     chapter["operation"] *= 3
     text = engine.explain_chapter(chapter, objects, names, "de")["summary"]["text"]
-    assert text.endswith("; 3 weitere.")
+    assert text.count("; 3 weitere.") == 1
 
 
 def test_many_steps(names) -> None:
@@ -1030,3 +1029,26 @@ def test_many_steps(names) -> None:
     result = explain({"actions": [{"delay": 1}] * (engine.MAX_STEPS + 50)}, names)
     assert len(result["steps"]) == engine.MAX_STEPS + 1
     assert result["summary"]
+
+
+def test_topic_starts_with_what_it_does() -> None:
+    names = {"light.a": "Lampe", "switch.b": "Pumpe", "input_boolean.c": "Merker"}
+    edges = [
+        {"type": "controls", "to": "switch.b"},
+        {"type": "controls", "to": "input_boolean.c"},
+        {"type": "controls", "to": "light.weg", "idle": True},
+        {"type": "reads", "to": "light.a"},
+    ]
+    both = [*edges, {"type": "controls", "to": "light.a"}]
+    objects = {
+        f"automation.{n}": {
+            "id": f"automation.{n}",
+            "kind": "automation",
+            "name": n,
+            "edges_out": e,
+        }
+        for n, e in (("x", edges), ("y", both))
+    }
+    chapter = {"id": "c", "title": "Garten", "objects": list(objects), "areas": []}
+    text = engine.explain_chapter(chapter, objects, names, "de")["summary"]["text"]
+    assert text.startswith("‚Garten‘ steuert ‚Pumpe‘ und ‚Lampe‘.")

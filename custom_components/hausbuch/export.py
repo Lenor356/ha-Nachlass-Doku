@@ -187,6 +187,13 @@ _LABELS = {
     "controls": ("Steuert", "Controls"),
     "ports": ("Anschlüsse", "Ports"),
     "docs": ("Anleitung", "Documentation"),
+    "emergency": ("Im Notfall", "In an emergency"),
+    "emergency.steps": (
+        "Wenn Home Assistant nicht mehr reagiert",
+        "If Home Assistant does not respond",
+    ),
+    "emergency.facts": ("Angaben zur Anlage", "About this system"),
+    "emergency.empty": ("noch nicht ausgefüllt", "not filled in yet"),
     "access": ("Zugänge", "Access"),
     "access.why": (
         "Wo Zugangsdaten stehen. Die Passwörter selbst sind hier absichtlich nicht enthalten.",
@@ -273,7 +280,7 @@ def room_names(data: BookData) -> dict[str, list[str]]:
 
 
 # Texte, die der Nutzer selbst geschrieben hat oder die solche Texte enthalten.
-_OWN_BOOK_TEXTS = ("chapters", "overview", "findings", "areas", "orphans", "access")
+_OWN_BOOK_TEXTS = ("chapters", "overview", "findings", "areas", "orphans", "access", "emergency")
 _OWN_OBJECT_TEXTS = ("description", "notes", "reasons", "texts", "summary", "name")
 
 
@@ -375,6 +382,8 @@ class _Document:
         if text := _text(self.book.get("overview")):
             add(("h", 2, self.label("overview"), "overview"))
             self._paragraphs(text)
+        if self.names is None:
+            self._emergency()
         add(("h", 2, self.label("contents"), "contents"))
         add(
             (
@@ -434,6 +443,22 @@ class _Document:
         if limits:
             add(("h", 3, self.label("limits"), ""))
             add(("list", [[text] for text in limits]))
+
+    def _emergency(self) -> None:
+        """Notfallseite. Steht ganz vorn und nie in der Fassung zum Weitergeben."""
+        if not (page := self.book.get("emergency")):
+            return
+        add = self.blocks.append
+        add(("h", 2, self.label("emergency"), "emergency"))
+        for item in page["own"]:
+            line: Line = [Strong(f"{item['question']} ")]
+            line.append(" ".join(item["text"].split()) or f"({self.label('emergency.empty')})")
+            add(("p", line))
+        add(("h", 3, self.label("emergency.steps"), ""))
+        add(("list", [[f"{n}. {text}"] for n, text in enumerate(page["steps"], 1)]))
+        if page["facts"]:
+            add(("h", 3, self.label("emergency.facts"), ""))
+            add(("list", [[Strong(f"{f['label']}: "), f["text"]] for f in page["facts"]]))
 
     def _access(self) -> None:
         """Fundorte der Zugänge. Nur in der eigenen Fassung, nie in der zum Weitergeben."""

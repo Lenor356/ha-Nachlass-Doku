@@ -12,6 +12,7 @@ function sheet(app, full, loaded) {
   const part = (key, ...kids) => { const k = kids.flat().filter(Boolean); return k.length ? h("section", {}, h("h3", {}, t(`s.${key}`)), k) : null; };
   return h("div", { class: "paper" },
     h("section", { class: "title" }, picture({ dark: false }), h("h1", {}, book.meta.location ? t("home.title", { name: book.meta.location }) : t("home.title0")), book.overview?.text ? prose(app, book.overview) : h("p", {}, t("home.lead")), h("p", { class: "small" }, t("cov.when", { date: t.date(book.meta.created), v: book.meta.ha_version, s: Math.max(.1, Math.round((book.meta.duration_ms || 0) / 100) / 10) }))),
+    emergency(app),
     h("section", { class: "toc" }, h("h2", {}, t("p.contents")), h("ol", {}, book.chapters.map((c) => h("li", {}, c.title)), book.energy?.length > 0 && h("li", {}, t("nav.energy")), yamlItems(book).length > 0 && h("li", {}, t("nav.yaml")), h("li", {}, t("pt.title")), book.access && h("li", {}, t("nav.access"))),
       h("dl", {}, ["rule", "owner", "ai", "ai_guess"].map((o) => [h("dt", {}, origin(app, o)), h("dd", {}, t(`origin.${o}_t`))]))),
     book.chapters.map((c) => {
@@ -36,6 +37,16 @@ function power(app) {
   const from = (n) => h("li", {}, h("b", {}, book.objects[n.id]?.name || n.id), " ", book.objects[n.id]?.section ? book.objects[n.id].summary : "", n.kids.length > 0 && h("ul", {}, n.kids.map(from)));
   return h("article", {}, h("div", { class: "ahead" }, h("h2", {}, t("nav.energy"))), book.energy.map((s) => h("section", { class: "part" }, h("h3", {}, s.name || word(`en.${s.type}`, s.type)),
     s.rows.map((r) => h("div", {}, h("p", { class: "small" }, word(t.has(`er.${s.type}.${r.role}`) ? `er.${s.type}.${r.role}` : `er.${r.role}`, r.role)), r.from ? h("ul", {}, from(r.from)) : h("p", {}, String(r.value)))))));
+}
+
+/** Notfallseite. Leere Antworten bekommen Platz zum Ausfüllen von Hand. */
+function emergency(app) {
+  const { t, book } = app, e = book.emergency;
+  if (!e) return null;
+  return h("article", { class: "emergency" }, h("div", { class: "ahead" }, h("h2", {}, t("nav.emergency"))),
+    h("section", {}, h("h3", {}, t("em.steps")), h("ol", {}, e.steps.map((x) => h("li", {}, x)))),
+    e.own.map((x) => h("section", { class: "part" }, h("h3", {}, x.question), x.text ? h("p", { class: "prose" }, x.text) : [h("p", { class: "small" }, x.hint), h("div", { class: "blank" })])),
+    e.facts.length > 0 && h("section", {}, h("h3", {}, t("em.facts")), h("ul", {}, e.facts.map((f) => h("li", {}, h("b", {}, f.label), " ", f.text)))));
 }
 
 /** In YAML angelegte Entitäten nach Datei. */

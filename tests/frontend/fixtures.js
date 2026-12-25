@@ -141,6 +141,11 @@ export function makeData(big, lang) {
     schema: 1, meta: { created: "2026-12-24T04:20:09+01:00", ha_version: "2026.12.3", location: l("Haus am Weg", "House on the lane"), language: lang, complete: true, duration_ms: 3240, ai_used: true, compared_to: "2026-12-01T04:20:09+01:00", first_run: false, counts: { automation: logic, script: 0, scene: 1, helper: 1, device: big ? 470 : 38, entity: entities.length, area: 7, integration: 4, dashboard: 1, finding: findings.length, question: questions.length } },
     energy, yaml: yamlParts, sections: { template: "Template", utility_meter: l("Verbrauchszähler", "Utility meter"), input_boolean: l("Schalter", "Toggle") },
     chapters, objects, areas, integrations: tech.integrations, apps: tech.apps,
+    emergency: {
+      steps: [l("Prüfen, ob nur das Handy streikt: http://192.0.2.5:8123 öffnen.", "Check whether only the phone is failing: open http://192.0.2.5:8123."), l("Strom und Router prüfen.", "Check power and router."), l("Das Gerät neu starten.", "Restart the device.")],
+      facts: [{ label: "Version", text: "2026.12.3", warn: false }, { label: l("Letzte automatische Sicherung", "Last automatic backup"), text: l("01.11.2026, also vor 53 Tagen", "2026-11-01, 53 days ago"), warn: true }],
+      own: [["first", l("Worauf kommt es zuerst an?", "What matters first?"), ""], ["help", l("Wer kann helfen?", "Who can help?"), `${l("Elektro Muster, 0123 456", "Example Electric, 0123 456")} ${EVIL}`], ["leave", l("Was tun, wenn niemand das System weiterführen möchte?", "What if nobody wants to keep the system running?"), ""]].map(([key, question, text]) => ({ key, question, hint: l("Zum Beispiel: Heizung im Winter prüfen.", "For example: check the heating in winter."), text, date: "" })),
+    },
     access: {
       own: [{ id: "a1", title: l("Router", "Router"), where: l("Umschlag im Tresor", "Envelope in the safe"), text: "", date: "2026-12-20T10:00:00+01:00" }],
       accounts: [{ name: "Alex", owner: true, admin: true, active: true, local_only: false }, { name: EVIL, owner: false, admin: false, active: true, local_only: true }],

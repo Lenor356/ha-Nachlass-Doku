@@ -360,6 +360,23 @@ async def ws_access(
     connection.send_result(msg["id"], {"ok": True})
 
 
+@_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/emergency/save",
+        vol.Required("key"): _ID,
+        vol.Optional("text", default=""): vol.All(str, vol.Length(max=4000)),
+    }
+)
+async def ws_emergency(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any], runner: Runner
+) -> None:
+    """Antwort auf der Notfallseite speichern oder, ohne Text, löschen."""
+    await runner.async_edit(
+        edits.save_emergency(runner.store.user, msg["key"], msg["text"].strip())
+    )
+    connection.send_result(msg["id"], {"ok": True})
+
+
 @_command({vol.Required("type"): f"{DOMAIN}/ai_estimate"})
 async def ws_estimate(
     hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any], runner: Runner
@@ -421,6 +438,7 @@ def async_register(hass: HomeAssistant) -> None:
         ws_assign,
         ws_drop_orphan,
         ws_access,
+        ws_emergency,
         ws_estimate,
         ws_export,
     ):

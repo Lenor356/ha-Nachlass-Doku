@@ -17,7 +17,7 @@ from ..collect.refs import config_refs, knx_addresses, logic_refs, pyscript_func
 from ..collect.registries import Index, object_link
 from ..const import LOGIC_KINDS, SCHEMA_VERSION, VERSION, uptime
 from ..models import Ref, RefResult, Snapshot, coverage, edges_from, short_hash, stable_id
-from . import changes as change_rules, chapters as chapter_rules, energy, moved
+from . import changes as change_rules, chapters as chapter_rules, emergency, energy, moved
 from .findings import FindingBuilder
 from .graph import Graph
 from .i18n import coverage_name, t
@@ -982,6 +982,14 @@ class Builder:
             "orphans": moved.orphans(user, (v["uid"] for v in self.full.values())),
             "overview": None,
             "access": self._access(user),
+            "emergency": emergency.page(
+                self.snap.system,
+                user,
+                names=self.snap.integration_names,
+                owners=[a["name"] for a in self.snap.accounts if a["owner"] and a["name"]],
+                now=self.now,
+                language=self.language,
+            ),
         }
         if self.engine is not None:
             book["overview"] = _safe(self.engine.explain_house, book, self.language)

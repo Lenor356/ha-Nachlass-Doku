@@ -18,6 +18,7 @@ import re
 from types import ModuleType
 from typing import Any
 
+from ..const import REDACTED
 from ..jinja import _has_template, constant_variables, fixed_variables, outcome
 from . import texts_de, texts_en
 from .templates import TemplateReader, is_template
@@ -94,6 +95,11 @@ def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def _whole(value: Any) -> str:
+    """Rohtext in voller Länge, zum Durchsuchen und nie zum Anzeigen."""
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+
+
 def _dump(value: Any) -> str:
     """Lesbarer Rohtext für das Feld ``code``."""
     if isinstance(value, str):
@@ -105,6 +111,18 @@ def _dump(value: Any) -> str:
     return text[:MAX_CODE]
 
 
+def _is_critical(raw: Mapping[str, Any]) -> bool:
+    """Meldung, die auch bei stummgeschaltetem Handy zu hören ist (iOS und Android)."""
+    options = _mapping(_mapping(raw.get("data")).get("data"))
+    push = _mapping(options.get("push"))
+    sound = _mapping(push.get("sound"))
+    return (
+        str(sound.get("critical")) in ("1", "True")
+        or push.get("interruption-level") == "critical"
+        or options.get("channel") in ("alarm_stream", "alarm_stream_max")
+    )
+
+
 class Phrases:
     """Namen, Zahlen und Satzbausteine in einer Sprache."""
 
@@ -114,6 +132,7 @@ class Phrases:
         self.names = names if isinstance(names, Mapping) else {}
         self.reader = TemplateReader(self)
         self.codes: list[str] = []
+        self.flags: set[str] = set()  # Zwischenwerte, die nur ja oder nein sein können
         self.named_ids: set[str] = set()  # Entitäten, die im Text vorkommen
         self.triggers: dict[str, list[int]] = {}
         # Was die Konfiguration an Namen kennt: ("field" | "var", Bezeichnung)
@@ -244,7 +263,9 @@ class Phrases:
         if domain == "binary_sensor" and raw in ("on", "off"):
             # Das Klassenwort steht nie allein: Mancher Melder ist umgekehrt eingerichtet.
             words = self.x.CLASSES.get(self._lookup(f"class:{entity}") or "")
-            if words:
+            name = (self._lookup(entity) or str(entity)).lower()
+            # „Garage geschlossen“ ist an: Dazu passt kein „offen“ als Übersetzung.
+            if words and not any(w.lower() in name for w in words):
                 plain = self.x.STATES.get(raw, raw)
                 return f"{self.quote(words[raw == 'off'])} ({plain})"
         # Bei freien Texten und Auswahllisten ist jeder Wert vom Nutzer
@@ -300,6 +321,8 @@ class Phrases:
             return self.number(value)
         if isinstance(value, str):
             text = value.strip()
+            if text == REDACTED:
+                return self.t("hidden_value")
             if is_template(text):
                 return self.template_value(text)
             if text in self.names:
@@ -1402,7 +1425,10 @@ class _Explainer(Phrases):
         for item in items:
             clause = self.condition(item, depth + 1)
             logic = self._logic(item)
-            if len(items) > 1 and logic is not None and len(self._active(logic[1])) > 1:
+            if len(items) > 1 and (
+                (logic is not None and len(self._active(logic[1])) > 1)
+                or (kind == "or" and self._is_compound(item))
+            ):
                 clause = f"({clause})"
             parts.append(clause)
         if kind == "not":
@@ -1420,6 +1446,17 @@ class _Explainer(Phrases):
             word = self.t("and" if kind == "and" else "or")
             return f"{', '.join(parts[:-1])} {word} {parts[-1]}"
         return self.join(parts, "and" if kind == "and" else "or")
+
+    def _is_compound(self, item: Any) -> bool:
+        """Eine einzelne Bedingung, die im Satz selbst schon ein „und“ enthält."""
+        if isinstance(item, str):
+            return self.reader.is_joined(item)
+        raw = _mapping(item)
+        if raw.get("condition") == "template":
+            return self.reader.is_joined(str(raw.get("value_template") or ""))
+        return raw.get("condition") == "time" and bool(
+            raw.get("weekday") and (raw.get("after") or raw.get("before"))
+        )
 
     def _verdict(self, raw: Any) -> bool | None:
         """Ob eine Bedingung mit den festen Einstellungen immer oder nie zutrifft."""
@@ -1808,7 +1845,9 @@ class _Explainer(Phrases):
                 if clause and not self.reader.partial:
                     name = self._clean(key, MAX_NAME)
                     parts.append(self.t("assign_if", k=name, x=clause))
+                    self.flags.add(str(key))
                     continue
+            self.flags.discard(str(key))
             text = self.plain_value(value)
             if len(self.codes) > before:
                 in_code.append(self._clean(key, MAX_NAME))
@@ -1901,12 +1940,15 @@ class _Explainer(Phrases):
             where = where or self.t("from_template")
             return self.t("assigns", t=shown, x=self._plain_place(kind, place) or where)
         # Was in einem erreichten Aufruf steht, wirkt auch, selbst wenn der Satz es nicht nennt.
-        self.named_ids.update(_ENTITY_IDS.findall(_dump(raw)))
+        self.named_ids.update(_ENTITY_IDS.findall(_whole(raw)))
         domain, _, method = name.partition(".")
         first_message = data.get("message")
         phrases = self.x.SERVICES.get(name) or self.x.SERVICES.get(f"{domain}.*")
         if domain == "script" and phrases is None:
-            text = self._script_call(name, data)
+            if (entity := raw.get("entity_id")) is None:
+                entity = _mapping(raw.get("data")).get("entity_id")
+            # Bei Skripten ist „entity_id“ eine Angabe wie jede andere.
+            text = self._script_call(name, data | ({"entity_id": entity} if entity else {}))
             data = {}
         elif phrases is None:
             # Allgemeine Sätze nur für ein- und ausschaltbare Domänen
@@ -1942,6 +1984,8 @@ class _Explainer(Phrases):
         ):
             self.rejected = True
             text = f"{text} ({self.t('no_message')})"
+        if domain == "notify" and _is_critical(raw):
+            text = self.t("critical", x=text)
         text = self._with_details(text, data)
         if raw.get("response_variable") and not self.short:
             text = self.t("result_as", x=text, v=self.tech(raw["response_variable"]))
@@ -2858,7 +2902,8 @@ class _Explainer(Phrases):
         """Was eine Angabe bedeutet: Beschreibung, Auswahl, Bereich, Vorgabe."""
         parts = []
         if isinstance(about := field.get("description"), str) and about.strip():
-            parts.append(" ".join(about.split())[:240].rstrip("."))
+            about = " ".join(about.split())
+            parts.append(f"{about[:240]}…" if len(about) > 240 else about.rstrip("."))
         selector = _mapping(field.get("selector"))
         if options := _as_list(_mapping(selector.get("select")).get("options")):
             words = [_mapping(x).get("value") if isinstance(x, Mapping) else x for x in options]
@@ -2883,7 +2928,7 @@ class _Explainer(Phrases):
     def _start_values(self, config: Mapping[str, Any], steps: Any, lead: str) -> None:
         """Werte, die vor dem ersten Schritt feststehen, soweit der Ablauf sie nennt."""
         own = _mapping(config.get("trigger_variables")) | _mapping(config.get("variables"))
-        body = _dump(steps) + _dump(config.get("conditions") or config.get("condition") or [])
+        body = _whole(steps) + _whole(config.get("conditions") or config.get("condition") or [])
         # Bei einem Blueprint sind es oft hundert, dort zählt nur, was noch zu rechnen ist.
         many = len(own) > 12
         names = {
@@ -2896,7 +2941,7 @@ class _Explainer(Phrases):
             k for k, pattern in names.items() if k not in wanted and pattern.search(body)
         }:
             wanted |= found  # Werte können auf andere Werte zurückgreifen.
-            body = _dump([v for k, v in own.items() if str(k) in found])
+            body = _whole([v for k, v in own.items() if str(k) in found])
         used = {k: v for k, v in own.items() if str(k) in wanted}
         if used:
             self.add("action", "0", 0, lambda: self._assignments(used, lead), {})
@@ -3252,7 +3297,19 @@ class _Explainer(Phrases):
         state = self._first(config, "state", "value_template", "state_template")
         if told and not isinstance(state, str):
             return " ".join(told)
-        return " ".join([self._template_state(config, entity), *told])
+        return " ".join([self._template_state(config, entity), *self._extras(config), *told])
+
+    def _extras(self, config: Mapping[str, Any]) -> list[str]:
+        """Zusätzliche Angaben und Verzögerungen einer Vorlage."""
+        told = []
+        extra = _mapping(config.get("attributes"))
+        if extra:
+            told.append(self.t("h_extra", x=self.join([self.quote(k) for k in extra], "and", 6)))
+        for key in ("delay_on", "delay_off"):
+            if not self.is_zero(config.get(key)):
+                duration, _ = self.period(config[key])
+                told.append(self.t(f"h_{key}", d=duration or self.t("template_value")))
+        return told
 
     def _template_state(self, config: Mapping[str, Any], entity: str = "") -> str:
         template = self._first(config, "state", "value_template", "state_template")
@@ -3416,6 +3473,13 @@ def _text(parts: Iterable[str]) -> dict[str, Any]:
     }
 
 
+# Merker und Zähler sind Mittel zum Zweck, keine Wirkung im Haus
+_INNER = frozenset(
+    {"automation", "script", "scene", "timer", "counter", "schedule", "var", "input_boolean"}
+    | {"input_button", "input_datetime", "input_number", "input_select", "input_text"}
+)
+
+
 def _chapter_lines(
     chapter: Mapping[str, Any], objects: Mapping[str, Any], phrases: Phrases
 ) -> list[str]:
@@ -3432,16 +3496,13 @@ def _chapter_lines(
         if (name := phrases._lookup(f"area:{area}", str(area)))
     ]
     lines = []
-    if areas:
-        key = "in_area" if len(areas) == 1 else "in_areas"
-        place = phrases.t(key, x=phrases.join(areas, "and", MAX_LIST))
-        lines.append(phrases.t("ch_contents_areas", t=title, x=contents, a=place))
-    else:
-        lines.append(phrases.t("ch_contents", t=title, x=contents))
     logic = [m for m in members if m.get("kind") in ("automation", "script")]
     running = [m for m in logic if m.get("kind") == "automation" and not _is_off(m)]
     if not any(m.get("kind") == "automation" for m in members):
         lines.append(phrases.t("ch_no_logic"))
+    # Zuerst, was das Thema bewirkt. Woraus es besteht, steht am Ende.
+    if steered := _steered(members, objects, phrases):
+        lines.append(phrases.t("ch_controls", t=title, x=steered))
     # Zuletzt gelaufene Automationen sind die lebendigsten Beispiele
     examples = sorted(running, key=lambda m: str(m.get("last_triggered") or ""), reverse=True)
     for member in [m for m in examples if m.get("summary")][:2]:
@@ -3468,6 +3529,12 @@ def _chapter_lines(
         if found:
             names = [phrases.quote(m.get("name")) for m in found]
             lines.append(phrases.t(key, x=phrases.join(names, "and", 3)))
+    if areas:
+        key = "in_area" if len(areas) == 1 else "in_areas"
+        place = phrases.t(key, x=phrases.join(areas, "and", MAX_LIST))
+        lines.append(phrases.t("ch_contents_areas", t=title, x=contents, a=place))
+    else:
+        lines.append(phrases.t("ch_contents", t=title, x=contents))
     questions = chapter.get("open_questions")
     if _is_number(questions) and questions > 0:
         lines.append(
@@ -3476,6 +3543,29 @@ def _chapter_lines(
             else phrases.t("ch_questions", n=phrases.count(questions))
         )
     return lines
+
+
+def _steered(members: list[Mapping[str, Any]], objects: Mapping[str, Any], phrases: Phrases) -> str:
+    """Was die Abläufe eines Themas schalten, das Häufigste zuerst."""
+    found: dict[str, set[str]] = {}
+    for member in members:
+        for edge in map(_mapping, _as_list(member.get("edges_out"))):
+            target = str(edge.get("to") or "")
+            domain = target.partition(".")[0]
+            if (
+                edge.get("type") != "controls"
+                or edge.get("disabled")
+                or edge.get("idle")
+                or ":" in target
+                or domain in _INNER
+                or not phrases._lookup(target)
+            ):
+                continue
+            found.setdefault(target, set()).add(str(member.get("id")))
+    order = sorted(found, key=lambda x: (-len(found[x]), x))
+    # Mehrere Entitäten können gleich heißen, einmal nennen genügt.
+    names = list(dict.fromkeys(phrases.quote(phrases._lookup(x)) for x in order))
+    return phrases.join(names, "and", 5) if names else ""
 
 
 def _is_off(member: Mapping[str, Any]) -> bool:

@@ -169,6 +169,7 @@ async def async_snapshot(hass: HomeAssistant, language: str | None = None) -> Sn
             continue
         snap.logic += items
         snap.coverage.append(coverage(domain, "ok", "", len(items)))
+    snap.system = await ha_internals.system_facts(hass)
     snap.storage["scenes"] = part("scene", lambda: ha_internals.scene_states(hass)) or {}
     await asyncio.sleep(0)
     snap.bindings = part("bindings", lambda: ha_internals.live_bindings(hass)) or {}

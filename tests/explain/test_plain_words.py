@@ -141,3 +141,98 @@ def test_shortened_branch_is_announced_once() -> None:
         for s in ("on", "off")
     ]
     assert "weiter" not in explain(triggers=WHEN, actions=[{"choose": cases}])["summary"]
+
+
+def test_block_choice_reads_like_the_short_form() -> None:
+    long = "{% if is_state('light.flur', 'on') %}170{% else %}85{% endif %}"
+    short = "{{ 170 if is_state('light.flur', 'on') else 85 }}"
+    told = [explain("entity", "template", state=x)["summary"] for x in (long, short)]
+    assert told[0] == told[1] and "170, wenn ‚Flur‘ ‚an‘ ist, sonst 85" in told[0]
+
+
+def test_fixed_choice_in_a_message() -> None:
+    text = "{% if n != '' %}{{ n }}{% else %}{{ x|foo }}{% endif %} ist offen"
+    call = {"action": "notify.handy", "data": {"message": text}}
+    steps = texts(triggers=WHEN, variables={"n": "Bad"}, actions=[call])
+    assert "„Bad ist offen“" in steps[-1]
+
+
+@pytest.mark.parametrize(
+    ("template", "expected"),
+    [
+        ("{{ trigger.from_state.state != trigger.to_state.state }}", "wirklich geändert"),
+        ("{{ trigger.from_state is not none }}", "vorher schon einen Zustand"),
+        ("{{ this.attributes.last_triggered is none }}", "dieser Ablauf noch nie gelaufen ist"),
+        ("{{ repeat.index > 17 }}", "mindestens der 18. Durchgang"),
+        ("{{ trigger.event.data.x in [1, [1]] }}", "den Wert 1 hat"),
+        ("{{ trigger.event.data.x == 'off' }}", "den Wert „off“ hat"),
+        (
+            "{{ now() - as_datetime(state_attr('sensor.t', 'zuletzt')) > timedelta(hours=20) }}",
+            "im Attribut „zuletzt“ von ‚Temp‘ mehr als 20 Stunden",
+        ),
+        ("{{ [states('sensor.t')|float, 0] | max > 5 }}", "der größere Wert von"),
+    ],
+)
+def test_more_conditions_in_words(template: str, expected: str) -> None:
+    where = [{"condition": "template", "value_template": template}]
+    text = texts(triggers=WHEN, conditions=where, actions=[ON])[1]
+    assert expected in text and "Code" not in text
+
+
+def test_prefilled_field_is_not_a_default() -> None:
+    steps = texts_of_script(fields={"m": {"default": "pv"}}, sequence=[ON])
+    assert "im Formular vorausgefüllt mit „pv“" in " ".join(steps)
+    assert "ohne Angabe" not in " ".join(steps)
+
+
+def texts_of_script(**config: Any) -> list[str]:
+    return [s["text"] for s in explain("script", **config)["steps"]]
+
+
+def test_class_word_never_contradicts_the_name() -> None:
+    names = {**NAMES, "binary_sensor.fenster": "Tor geschlossen"}
+    config = {
+        "triggers": [{"trigger": "state", "entity_id": "binary_sensor.fenster", "to": "on"}],
+        "actions": [ON],
+    }
+    item = {"id": "automation.x", "kind": "automation", "config": config, "source": {}}
+    assert explain_object(item, names, "de")["steps"][0]["text"].endswith("auf ‚an‘ wechselt")
+
+
+def test_start_values_behind_long_steps_are_found() -> None:
+    steps = texts_of_script(
+        variables={"dauer": 15},
+        sequence=[
+            {"action": "script.z", "data": {"x": "y" * 2000}},
+            {"delay": {"minutes": "{{ dauer | foo }}"}},
+        ],
+    )
+    assert any("dauer = 15" in s for s in steps)
+
+
+def test_and_inside_or_gets_brackets() -> None:
+    time = {"condition": "time", "after": "15:00:00", "before": "19:00:00", "weekday": ["mon"]}
+    lamp = {"condition": "state", "entity_id": "light.flur", "state": "on"}
+    where = [{"condition": "or", "conditions": [time, lamp]}]
+    summary = explain(triggers=WHEN, conditions=where, actions=[ON])["summary"]
+    assert "(es zwischen 15:00 und 19:00 Uhr ist und es Montag ist) oder" in summary
+
+
+def test_yes_no_values_build_on_each_other() -> None:
+    values = {
+        "a": "{{ laut | bool(false) }}",
+        "b": "{{ a and is_state('light.flur', 'on') }}",
+        "c": "{{ laut and is_state('light.flur', 'on') }}",
+    }
+    text = texts_of_script(fields={"laut": {}}, sequence=[{"variables": values}, ON])[1]
+    assert "b = ja, wenn der Zwischenwert ‚a‘ zutrifft und ‚Flur‘ ‚an‘ ist" in text
+    assert "c (siehe Code)" in text
+
+
+def test_critical_alert_and_short_tables() -> None:
+    push = {"push": {"sound": {"critical": 1}}}
+    call = {"action": "notify.handy", "data": {"message": "Alarm", "data": push}}
+    assert "kritische Meldung" in texts(triggers=WHEN, actions=[call])[1]
+    table = "{{ {'Sommer': 0, 'Winter': 1}.get(m, 0) }}"
+    call = {"action": "script.z", "data": {"wert": table}}
+    assert "„Winter“ → 1, sonst 0" in texts_of_script(fields={"m": {}}, sequence=[call])[-1]

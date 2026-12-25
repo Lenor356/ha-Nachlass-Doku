@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any, Final
 
 DOMAIN: Final = "hausbuch"
-VERSION: Final = "0.6.0"
+VERSION: Final = "0.7.0"
 SCHEMA_VERSION: Final = 1
 
 PANEL_URL: Final = "hausbuch"

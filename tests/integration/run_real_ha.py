@@ -290,6 +290,15 @@ async def scenario(folder: Path, port: int) -> dict[str, Any]:
             assert ("idle_input", "automation.teils") in found, found
             assert ("unknown_hub", "automation.fremde_verbindung") in found, found
 
+            urgent = book["emergency"]
+            assert any("http://" in x for x in urgent["steps"]), urgent
+            assert {"Version", "Konto des Besitzers"} <= {f["label"] for f in urgent["facts"]}
+            await client.call("hausbuch/emergency/save", key="help", text="Frau Muster")
+            again = await client.call("hausbuch/book")
+            assert "Frau Muster" in [x["text"] for x in again["emergency"]["own"]]
+            await client.call("hausbuch/emergency/save", key="help", text="")
+            report["emergency"] = urgent["facts"]
+
             bell = "automation.klingel_von_aussen"
             obj = await client.call("hausbuch/object", object_id=bell)
             assert "webhook" in obj["yaml"]

@@ -129,6 +129,20 @@ def extra(page_for):
     assert page.evaluate("book.access.own.length") == 1
     page.close()
 
+    # Notfall: Schritte zeigen, Antwort eintragen, Hinweis auf der Übersicht
+    page = page_for("path=/emergency")
+    body = page.locator("main").inner_text()
+    assert "192.0.2.5" in body and "Elektro Muster" in body and not page.evaluate("window.pwned")
+    page.get_by_role("button", name="Ausfüllen: Worauf").click()
+    page.locator("dialog textarea").fill("Heizung prüfen")
+    page.locator("dialog .btn.main").click()
+    page.wait_for_timeout(400)
+    assert "Heizung prüfen" in page.locator("main").inner_text()
+    page.close()
+    page = page_for("path=")
+    assert "2 Angaben für den Notfall" in page.locator("main").inner_text()
+    page.close()
+
     # Suche: Filter allein und zusammen mit einem Wort
     page = page_for("case=big&path=/search")
     page.locator("[data-k=sf-kind]").select_option("script")
@@ -510,7 +524,7 @@ def run():
         page.wait_for_timeout(1500)
         assert page.evaluate("window.printed") == 1
         assert (
-            page.evaluate("window.frame.contentDocument.querySelectorAll('article').length") == 14
+            page.evaluate("window.frame.contentDocument.querySelectorAll('article').length") == 15
         )
         paper = page.evaluate("window.frame.contentDocument.body.textContent")
         assert "secrets.yaml, Zeile 3" in paper and "Umschlag im Tresor" in paper
@@ -533,6 +547,7 @@ def run():
                 "/texts",
                 "/questions",
                 "/access",
+                "/emergency",
                 "/search/licht",
                 "/automations",
                 "/helpers",

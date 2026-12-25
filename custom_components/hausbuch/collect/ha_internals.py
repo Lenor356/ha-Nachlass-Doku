@@ -14,6 +14,8 @@ from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Any
 
+from homeassistant.const import __version__ as HA_VERSION
+from homeassistant.helpers.system_info import async_get_system_info
 from homeassistant.util.yaml import Secrets
 from homeassistant.util.yaml.loader import load_yaml
 
@@ -374,3 +376,38 @@ def read_pyscript(config_dir: str) -> dict[str, str]:
         except OSError, UnicodeDecodeError:
             continue
     return result
+
+
+async def system_facts(hass: HomeAssistant) -> dict[str, Any]:
+    """Angaben für den Notfall. Jede darf fehlen, das Kennwort der Sicherung wird nie gelesen."""
+    facts: dict[str, Any] = {"version": HA_VERSION, "outside": hass.config.external_url}
+    try:
+        facts["type"] = (await async_get_system_info(hass)).get("installation_type")
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("Art der Installation unbekannt: %s", type(err).__name__)
+    try:
+        api = hass.config.api
+        if api is not None:
+            facts["ip"] = api.local_ip
+            scheme = "https" if api.use_ssl else "http"
+            facts["inside"] = f"{scheme}://{api.local_ip}:{api.port}"
+        facts["inside"] = hass.config.internal_url or facts.get("inside")
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("Adresse unbekannt: %s", type(err).__name__)
+    if "backup" in hass.config.components:
+        try:
+            from homeassistant.components.backup import async_get_manager
+
+            config = async_get_manager(hass).config.data
+            agents = list(config.create_backup.agent_ids)
+            protected = [getattr(config.agents.get(agent), "protected", True) for agent in agents]
+            facts["backup"] = {
+                "last": config.last_completed_automatic_backup,
+                "agents": agents,
+                "encrypted": config.create_backup.password is not None and any(protected)
+                if agents
+                else None,
+            }
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Sicherungen unbekannt: %s", type(err).__name__)
+    return facts
