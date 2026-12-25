@@ -145,7 +145,7 @@ function home(app) {
 const noChanges = (app) => { const first = app.book.meta.first_run ?? !app.book.meta.compared_to; return h("p", { class: "none" }, icon(first ? "info" : "check"), app.t(first ? "c.first" : "c.none")); };
 /** Befunde nach ihrer Folge: 0 geht gerade nicht, 1 könnte Ärger machen, 2 könnte aufgeräumt werden. */
 const EFFECT = { app_down: 0, source_down: 0, unavailable: 0, broken: 0, missing_entity: 0, disabled_target: 0, no_message: 0, unknown_hub: 0, disabled: 2, never: 2, unused_helper: 2, no_effect: 2 };
-const effect = (f) => EFFECT[f.rule] ?? 1;
+const effect = (f) => { const n = EFFECT[f.rule] ?? 1; return n === 0 && f.severity === "info" ? 2 : n; };
 const rankSev = (f) => ({ warning: 0, hint: 1 })[f.severity] ?? 2;
 
 // ---- Räume

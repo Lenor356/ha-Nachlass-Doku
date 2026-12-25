@@ -687,9 +687,9 @@ def operation(
                 "kind": "dashboard",
                 "text": t(
                     language,
-                    "op.dashboard",
+                    "op.dashboard" if view.get("title") else "op.dashboard.plain",
                     dashboard=objects[dashboard]["name"] if dashboard in objects else dashboard,
-                    view=view.get("title") or "–",
+                    view=view.get("title") or "",
                     names=names,
                 ),
                 "link": view.get("link"),

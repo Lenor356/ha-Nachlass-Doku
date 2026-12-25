@@ -418,7 +418,9 @@ class Phrases:
                 unit, template = next(iter(given.items()))
                 described = self.reader.value(template)
                 if unit in self.x.UNITS and described:
-                    return self.t("period_by", x=described, u=self.x.UNITS[unit][1]), 1
+                    lead = self.t("v_state_short", x="")
+                    key = "period_by_value" if described.startswith(lead) else "period_by"
+                    return self.t(key, x=described, u=self.x.UNITS[unit][1]), 1
             amounts: dict[str, float] = {}
             for unit in ("weeks", *self.x.UNITS):
                 raw = value.get(unit)
@@ -2722,6 +2724,9 @@ class _Explainer(Phrases):
         sure = sure and part.kind != "cases"
         told = [self._tell(branch, budget, depth + 1, sure) for branch in part.branches]
         told = [texts for texts in told if texts]
+        if part.kind == "cases":
+            # Zwei Fälle, die im Kurzsatz gleich klingen, einmal nennen genügt.
+            told = [x for i, x in enumerate(told) if x not in told[:i]] if len(told) > 2 else told
         if not told:
             return []
         if part.kind == "repeat":
@@ -3515,17 +3520,16 @@ def _chapter_lines(
     lines = []
     logic = [m for m in members if m.get("kind") in ("automation", "script")]
     running = [m for m in logic if m.get("kind") == "automation" and not _is_off(m)]
-    if not any(m.get("kind") == "automation" for m in members):
-        lines.append(phrases.t("ch_no_logic"))
     # Zuerst, was das Thema bewirkt. Woraus es besteht, steht am Ende.
     if steered := _steered(members, objects, phrases):
         lines.append(phrases.t("ch_controls", t=title, x=steered))
-    # Zuletzt gelaufene Automationen sind die lebendigsten Beispiele
+    if not any(m.get("kind") == "automation" for m in members):
+        lines.append(phrases.t("ch_no_logic"))
+    # Zuletzt gelaufene Automationen sind die lebendigsten Beispiele, klare Sätze gehen aber vor.
     examples = sorted(running, key=lambda m: str(m.get("last_triggered") or ""), reverse=True)
-    for member in [m for m in examples if m.get("summary")][:2]:
-        lines.append(
-            phrases.t("ch_example", n=phrases.quote(member.get("name")), x=member["summary"])
-        )
+    told = [(m, _example(m, phrases)) for m in examples]
+    for member, text in sorted((x for x in told if x[1]), key=lambda x: x[1][0])[:2]:
+        lines.append(phrases.t("ch_example", n=phrases.quote(member.get("name")), x=text[1]))
     operation = [
         phrases._clean(item["text"], 120)
         for item in _as_list(chapter.get("operation"))
@@ -3562,6 +3566,18 @@ def _chapter_lines(
     return lines
 
 
+def _example(member: Mapping[str, Any], phrases: Phrases) -> tuple[int, str] | None:
+    """Kurztext eines Ablaufs und wie schwer er zu lesen ist (0 ist am besten)."""
+    about = " ".join(str(member.get("description") or "").split())
+    if 15 <= len(about) <= 220:
+        return 0, about if about.endswith((".", "!", "?")) else f"{about}."
+    text = member.get("summary")
+    if not text:
+        return None
+    hard = (phrases.t("template_gap"), "(", "[")
+    return 1 + sum(text.count(x) for x in hard) + len(text) // 200, text
+
+
 def _steered(members: list[Mapping[str, Any]], objects: Mapping[str, Any], phrases: Phrases) -> str:
     """Was die Abläufe eines Themas schalten, das Häufigste zuerst."""
     found: dict[str, set[str]] = {}
@@ -3577,7 +3593,7 @@ def _steered(members: list[Mapping[str, Any]], objects: Mapping[str, Any], phras
                 or edge.get("idle")
                 or ":" in target
                 or domain in _INNER
-                or not phrases._lookup(target)
+                or phrases._lookup(target) in (None, "", target)
             ):
                 continue
             found.setdefault(target, set()).add(str(member.get("id")))

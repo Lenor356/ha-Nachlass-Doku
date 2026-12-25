@@ -1,4 +1,7 @@
-# Hausbuch – Bauvorgabe Version 0.1.0
+# Hausbuch – Bauvorgabe
+
+> Geschrieben für 0.1.0. Die Grundregeln gelten weiter. Was später dazukam oder anders wurde, steht im
+> [Nachtrag](NACHTRAG.md), wie man prüft, unter [Prüfen](PRUEFEN.md).
 
 Home-Assistant-Integration (Domain `hausbuch`), die eine Installation **nur liest** und daraus ein
 verständliches Handbuch macht: was gibt es, wie läuft es, wo ist es programmiert, warum so.

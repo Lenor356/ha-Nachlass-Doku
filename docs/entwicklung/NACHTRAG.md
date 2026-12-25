@@ -85,3 +85,9 @@
 - `meta.early`: zu kurz nach dem Start gelesen. `status.reread = {at, reason}`: Wann und warum von selbst neu gelesen wird.
 - Vorgaben von Skriptfeldern füllen nur das Formular vor. Fehlt die Angabe beim Aufruf, gibt es die Variable nicht.
 - Das Wort einer Geräteklasse („offen“) entfällt, wenn der Name der Entität schon eines davon enthält.
+
+## 0.7.1
+
+- Beispiele eines Themas (`_example`): eigene Beschreibung vor klarem Satz vor Sätzen mit Klammern und Lücken.
+- `missing_entity` ist nur „zur Kenntnis“, wenn die `availability` desselben Sensors den Wert prüft. Ab zwei fehlenden
+  Zielen je Teil ein gemeinsamer Befund.

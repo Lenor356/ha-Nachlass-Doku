@@ -177,7 +177,7 @@ class FindingBuilder:
                 groups[rule, device, ""].append(finding)
         for (rule, owner, setup), items in groups.items():
             if owner not in self.objects or len(items) < (
-                2 if rule == "source_down" else _MIN_GROUP
+                2 if rule in ("source_down", "missing_entity") else _MIN_GROUP
             ):
                 continue
             for item in items:
@@ -228,7 +228,9 @@ class FindingBuilder:
         for item in result.missing:
             places[(item.kind, item.ref)].append(item)
         for (kind, ref), items in places.items():
-            active = [i for i in items if not i.disabled]
+            # Prüft der Sensor selbst, ob es den Wert gibt, ist das Fehlen eingeplant.
+            planned = any(str(i.where).split("[")[0] == "availability" for i in items)
+            active = [i for i in items if not i.disabled and not planned]
             certainty = "high" if any(i.certainty == "high" for i in items) else "medium"
             self.add(
                 "missing_entity",

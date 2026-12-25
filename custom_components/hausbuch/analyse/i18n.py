@@ -201,6 +201,10 @@ _TEXTS: dict[str, tuple[str, str]] = {
     "part.right.video": ("Videogeräte", "video devices"),
     "part.right.audio": ("Tonausgabe", "audio"),
     # Bedienung
+    "op.dashboard.plain": (
+        "Im Dashboard „{dashboard}“: {names}",
+        "On dashboard “{dashboard}”: {names}",
+    ),
     "op.dashboard": (
         "Im Dashboard „{dashboard}“, Ansicht „{view}“: {names}",
         "On dashboard “{dashboard}”, view “{view}”: {names}",

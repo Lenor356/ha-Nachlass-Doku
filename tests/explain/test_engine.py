@@ -1052,3 +1052,33 @@ def test_topic_starts_with_what_it_does() -> None:
     chapter = {"id": "c", "title": "Garten", "objects": list(objects), "areas": []}
     text = engine.explain_chapter(chapter, objects, names, "de")["summary"]["text"]
     assert text.startswith("‚Garten‘ steuert ‚Pumpe‘ und ‚Lampe‘.")
+
+
+def test_topic_prefers_examples_that_are_easy_to_read() -> None:
+    objects = {
+        "automation.a": {
+            "id": "automation.a",
+            "kind": "automation",
+            "name": "Schwer",
+            "last_triggered": "2026-12-25",
+            "summary": "Entscheidet (macht […]).",
+        },
+        "automation.b": {
+            "id": "automation.b",
+            "kind": "automation",
+            "name": "Leicht",
+            "last_triggered": "2026-12-01",
+            "summary": "Schaltet das Licht ein.",
+        },
+        "automation.c": {
+            "id": "automation.c",
+            "kind": "automation",
+            "name": "Eigen",
+            "summary": "X.",
+            "description": "Damit nachts niemand stolpert",
+        },
+    }
+    chapter = {"id": "c", "title": "Flur", "objects": list(objects), "areas": []}
+    text = engine.explain_chapter(chapter, objects, {}, "de")["summary"]["text"]
+    assert text.index("‚Eigen‘: Damit nachts niemand stolpert.") < text.index("‚Leicht‘")
+    assert "Schwer" not in text

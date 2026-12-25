@@ -279,6 +279,7 @@ TEXT = {
     "at_most_like": "{s} is at most as high as {a}",
     "equal_like": "{s} and {a} are the same",
     "other_than": "{s} and {a} differ",
+    "period_by_value": "as many {u} as the {x} says",
     "period_by": "as many {u} as “{x}” says",
     "v_new_attr": "the attribute {x} of the trigger",
     "v_new_attr_dat": "the attribute {x} of the trigger",

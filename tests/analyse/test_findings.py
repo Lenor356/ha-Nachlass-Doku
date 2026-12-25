@@ -235,3 +235,17 @@ def test_modbus_connection_from_a_template_is_not_judged() -> None:
     for data in ({"data_template": {"hub": "neu"}}, {"data": "{{ werte }}"}):
         items["script.b"]["config"] = {"sequence": [{"action": "modbus.write_register", **data}]}
         assert "unknown_hub" not in build(items, hubs={"neu"})
+
+
+def test_sensor_that_checks_for_missing_values_itself() -> None:
+    def missing(where: str) -> SimpleNamespace:
+        item = {"kind": "entity", "ref": f"sensor.{where}", "where": where, "disabled": False}
+        return SimpleNamespace(**item, certainty="high")
+
+    items = objects("sensor.a")
+    for first, severity in (("availability", "info"), ("state", "warning")):
+        result = SimpleNamespace(
+            missing=[missing(first)], refs=[], waits=[], trigger_keys=[], switches=set()
+        )
+        found = build(items, results={"sensor.a": result})
+        assert found["missing_entity"]["severity"] == severity

@@ -6,26 +6,52 @@ Hausbuch ("house book") reads your Home Assistant installation and writes a manu
 works, **where** it is programmed and **why** it was built that way. For yourself in two years, and for anyone who has to
 take over your smart home.
 
-> **Early test version (0.7.0).** Checked in test installations with made-up data, not yet widely in real homes.
-> Make a backup before installing.
+> **Early test version (0.7.1).** Runs in test installations and in one large real home with more than 4,000 entities, but is
+> not widely tested yet. Make a backup before installing. See the [change log](CHANGELOG.md) for what is new.
 
-![Start page](docs/images/startseite.webp)
+![Overview with a cutaway house and the topics](docs/images/startseite.webp)
 
-## Features
-- Explains automations, scripts and scenes step by step in plain language, without AI.
-- Shows file and line, or opens the editor in Home Assistant with a direct link.
-- Finds links Home Assistant does not report itself, for example in templates.
+*All pictures show an invented house and the German interface. The interface is also available in English.*
+
+## What is inside
+| Page | Content |
+|---|---|
+| **Overview** | The house at a glance, topics, the five most important open questions, findings and changes |
+| **Emergency** | What to do when Home Assistant stops responding, who can help, where the backup is. Made for printing |
+| **Rooms** | What belongs to a room and what acts on it from elsewhere |
+| **Automations, Scripts, Helpers** | Every routine and calculated value step by step in plain language |
+| **Energy** | Every value of the energy dashboard traced back to its meter |
+| **YAML** | What is defined in files instead of the interface, with file and line |
+| **Systems** | Every integration and app: what it does, how it is set up, who uses it |
+| **Entities** | Reference with search and filters |
+| **Access** | Where passwords and logins are kept, never the password itself |
+| **Findings** | First what is not working right now, then possible traps, then things to tidy up |
+| **Changes** | What is different since the last run |
+
+### Routines in plain language
+Automations, scripts and scenes are explained step by step, without AI, with a diagram, a direct link to the editor and the
+reason why they exist. Descriptions, notes and YAML comments are read too. If a reason is missing, the house book asks you
+and remembers the answer. What it cannot put into words safely is shown as code instead of guessed.
+
+![An automation with diagram and steps](docs/images/ablauf.webp)
+
+### For emergencies
+Steps, addresses and backup status are filled in for you. Eight questions only you can answer, such as who can help and what
+still works without Home Assistant. Print the page: when the system is down, it cannot be seen on a screen.
+
+![Emergency page](docs/images/notfall.webp)
+
+### Where does this value come from?
+![Energy page showing the origin of a value](docs/images/energie.webp)
+
+### And also
 - Groups related parts into topics that you can rename and rearrange.
-- Asks you for reasons and remembers your answers and notes.
-- The **Systems** page describes every integration and app: what it does, how it is set up, what it controls and which
-  automations, scripts and dashboards use it. The details come from Home Assistant itself, without a list of known
-  integrations, so new ones appear on their own.
-- **Emergency page:** what to do when Home Assistant no longer runs, who can help, where the backup is. Steps and addresses are
-  filled in for you, you add the rest. Made for printing.
-- The **Access** page shows where passwords and logins are kept (file, line, integration, account), never the password.
-- Search with filters for kind, status and source.
-- Rebuilds the book every month and shows what changed.
-- Print view, Markdown and a standalone HTML file. German and English.
+- Finds links Home Assistant does not report itself, for example in templates.
+- Has no fixed list of integrations. Everything comes from Home Assistant itself, so new ones appear on their own.
+- Reads again every month and shows what changed.
+- Print view, Markdown and a standalone HTML file. Light and dark, German and English.
+
+![Dark mode](docs/images/dunkel.webp)
 
 ## Installation
 Requires Home Assistant 2026.11 or newer.
@@ -36,6 +62,9 @@ to fill in. Open it from the sidebar; only administrators can see it.
 
 **Manual:** copy `custom_components/hausbuch` from the ZIP to `/config/custom_components/hausbuch`, restart, add the
 integration.
+
+**After an update:** restart Home Assistant. The old book stays visible at first and is read again by itself about 15 minutes
+after the start, once all devices have reported back. The exact time is shown at the top of the page. Your texts are kept.
 
 ## Safety and privacy
 - Read-only: it switches nothing and does not change your configuration.

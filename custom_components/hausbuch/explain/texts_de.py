@@ -300,6 +300,7 @@ TEXT = {
     "at_most_like": "{s} höchstens so hoch wie {a} ist",
     "equal_like": "{s} und {a} gleich sind",
     "other_than": "{s} und {a} verschieden sind",
+    "period_by_value": "so viele {u}, wie der {x} vorgibt",
     "period_by": "so viele {u}, wie „{x}“ vorgibt",
     "v_new_attr": "das Attribut {x} des Auslösers",
     "v_new_attr_dat": "dem Attribut {x} des Auslösers",
