@@ -372,7 +372,10 @@ def test_group_target_follows_home_assistant(known: Known) -> None:
 
 
 def test_label_narrowed_by_integration_and_domain(known: Known) -> None:
-    known.platforms = {"light.kueche": "hue", "switch.pumpe": "knx"}
+    known.platforms = {"light.kueche": "hue", "switch.pumpe": "knx", "light.flur": "hue"}
+    # Nur über sein Gerät gekennzeichnet: label_entities() liefert das nicht.
+    known.labels["nacht"].add("light.flur")
+    known.labelled = {"nacht": {"light.kueche", "switch.pumpe"}}
     for text in (
         "{{ label_entities('nacht')\n | select('in', integration_entities('hue')) | list }}",
         "{{ label_entities('nacht') | select('match', '^light\\\\.') | list }}",

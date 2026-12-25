@@ -263,7 +263,8 @@ class RefCollector:
         if joined_left or joined_right:
             return self._joined(content, joined_left, joined_right, kind, where)
         if group := _GROUP_FUNCTION_RE.search(before):
-            pool = self.known.areas if group.group(1) == "area_entities" else self.known.labels
+            # Anders als ein Ziel „Label“ liefert label_entities() nur direkt Gekennzeichnetes.
+            pool = self.known.areas if group.group(1) == "area_entities" else self.known.labelled
             members = self._narrowed(sorted(pool.get(content, ())), region[match.end() :][:_AROUND])
             for entity_id in members:
                 self.add(entity_id, kind, where, "derived")
