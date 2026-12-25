@@ -40,4 +40,7 @@
 - `Book.integrations[]` zusätzlich `id, type, custom, trouble, used`; `Book.apps[]`: `{id, name, running}`.
 - Werte aus `entry.data` erscheinen nur, wenn der Dialog nach dem Feld gefragt hat **und** Feldname oder Wert erkennbar
   harmlos ist (`_harmless`). Sonst steht `value: null`, die Oberfläche zeigt „gespeichert, wird hier nicht gezeigt“.
+- Verborgene Werte nennen ihren Fundort (0.4.0): `setups[].{entry, file, link, reconfigure}`, bei Apps `config_link`.
+- `meta.version` und `baseline.version` tragen die Fassung des Hausbuchs. Weicht sie beim Start ab, wird neu gelesen, und
+  Integrationen und Apps gelten für diesen einen Vergleich als unverändert.
 - Fassung zum Weitergeben: nur Name und Kurztext.

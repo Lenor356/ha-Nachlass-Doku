@@ -175,7 +175,10 @@ function part(app, o) {
       h("h1", {}, o.name, row.trouble > 0 && h("span", { class: "tag bad" }, t("pt.trouble")), o.disabled && h("span", { class: "tag" }, t("pt.off")), row.running === false && h("span", { class: "tag" }, t("pt.stopped"))),
       h("div", { class: "row" }, o.link && app.link(o.link, { class: "btn main" }, icon("out"), t("src.open"))))),
     nav, body);
-  const settings = (list) => list?.length > 0 && h("dl", { class: "inputs" }, list.map((s) => [h("dt", {}, s.label), h("dd", {}, s.value === null ? h("span", { class: "none" }, t("pt.hidden")) : s.value)]));
+  // Verborgenes nennt Feld und Fundort und führt dorthin.
+  const hidden = (s, at) => [h("span", { class: "none" }, t("pt.hidden")), at?.link && [h("small", { class: "at" }, at.file ? t("pt.at", { f: s.name, file: at.file }) : t("pt.atapp", { f: s.name })), app.link(at.link, { class: "at", "aria-label": `${s.label}: ${t("pt.goto")}` }, t("pt.goto"))]];
+  const settings = (list, at) => list?.length > 0 && h("dl", { class: "inputs" }, list.map((s) => [h("dt", {}, s.label), h("dd", {}, s.value === null ? hidden(s, at) : s.value)]));
+  const secret = (list) => list?.some((s) => s.value === null);
   const more = (total, list) => total > list.length && h("p", { class: "none" }, t("pt.more", { n: total - list.length }));
   const entity = (id) => { const name = app.hass.states?.[id]?.attributes?.friendly_name || nameOf(app, id); return h("li", {}, book.objects[id] ? ref(app, id) : h("button", { type: "button", class: "aslink", onclick: () => app.info(id) }, name)); };
   const web = (url) => /^https?:\/\//.test(url || "") && h("a", { href: url, target: "_blank", rel: "noreferrer noopener" }, t("pt.docs"));
@@ -189,9 +192,10 @@ function part(app, o) {
     const rs = f.reasons || [];
     body.replaceChildren(...[
       section(app, "what", h("p", { class: "prose lead" }, f.summary), isApp && h("p", { class: "none" }, icon("info"), t("pt.appgives"))),
-      section(app, "setup", setups.map((s) => h("div", { class: "setup" }, h("h3", {}, s.title || o.name, h("span", { class: `tag ${["loaded", "disabled"].includes(s.state) ? "" : "bad"}` }, s.state_text)), settings(s.settings),
-        s.parts?.length > 0 && h("details", { class: "quietbox" }, h("summary", {}, s.parts.map((p) => p.title).slice(0, 4).join(", "), s.parts.length > 4 && " …"), s.parts.map((p) => h("div", {}, h("h4", {}, p.title), settings(p.settings)))))),
-      settings(a.settings), yaml.length > 0 && [h("h3", {}, t("pt.yaml")), h("ul", { class: "limits" }, yaml.map((y) => h("li", {}, h("code", {}, `${y.file}${y.line ? `:${y.line}` : ""}`), " ", Object.entries(y.items || {}).map(([k, n]) => `${k}: ${n}`).join(", "))))],
+      section(app, "setup", setups.map((s) => h("div", { class: "setup" }, h("h3", {}, s.title || o.name, h("span", { class: `tag ${["loaded", "disabled"].includes(s.state) ? "" : "bad"}` }, s.state_text)), settings(s.settings, s),
+        s.parts?.length > 0 && h("details", { class: "quietbox" }, h("summary", {}, s.parts.map((p) => p.title).slice(0, 4).join(", "), s.parts.length > 4 && " …"), s.parts.map((p) => h("div", {}, h("h4", {}, p.title), settings(p.settings, s)))),
+        s.link && (secret(s.settings) || s.parts?.some((p) => secret(p.settings))) && h("p", { class: "none" }, t("pt.store", { file: s.file, entry: s.entry }), " ", t(s.reconfigure ? "pt.re" : "pt.nore")))),
+      settings(a.settings, { link: a.config_link }), secret(a.settings) && h("p", { class: "none" }, t("pt.storeapp")), yaml.length > 0 && [h("h3", {}, t("pt.yaml")), h("ul", { class: "limits" }, yaml.map((y) => h("li", {}, h("code", {}, `${y.file}${y.line ? `:${y.line}` : ""}`), " ", Object.entries(y.items || {}).map(([k, n]) => `${k}: ${n}`).join(", "))))],
       a.ports?.length > 0 && [h("h3", {}, t("pt.ports")), h("ul", { class: "limits" }, a.ports.map((p) => h("li", {}, t("pt.port", { p: String(p.host) }), p.text && `: ${p.text}`)))],
       a.rights?.length > 0 && [h("h3", {}, t("pt.rights")), h("p", {}, a.rights.join(", "))],
       !hasSettings && h("p", { class: "none" }, t("pt.nosettings"))),

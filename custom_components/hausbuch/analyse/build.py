@@ -15,7 +15,7 @@ from ..collect.dashboards import read_dashboard, uses_strategy
 from ..collect.redact import Pseudonymizer, RedactionContext, SecretIndex, redact, scrub_text
 from ..collect.refs import config_refs, knx_addresses, logic_refs, pyscript_functions
 from ..collect.registries import Index, object_link
-from ..const import LOGIC_KINDS, SCHEMA_VERSION
+from ..const import LOGIC_KINDS, SCHEMA_VERSION, VERSION
 from ..models import Ref, RefResult, Snapshot, coverage, edges_from, short_hash, stable_id
 from . import changes as change_rules, chapters as chapter_rules, moved
 from .findings import FindingBuilder
@@ -46,6 +46,7 @@ class Memory:
     user: dict[str, Any] = field(default_factory=dict)
     baseline: dict[str, Any] | None = None
     baseline_date: str | None = None
+    version: str | None = None  # Fassung des Hausbuchs, die den Vergleichsstand schrieb
     chapters: dict[str, Any] = field(default_factory=dict)
     unavailable_since: dict[str, str] = field(default_factory=dict)
     change_log: list[dict[str, Any]] = field(default_factory=list)
@@ -800,10 +801,12 @@ class Builder:
             self.full, {o: v["config"] for o, v in self.full.items()}
         )
         old_baseline = self.memory.baseline
-        if old_baseline and not any(v["kind"] == "integration" for v in old_baseline.values()):
-            # Der alte Stand kannte sie noch nicht, neu sind sie deshalb nicht.
-            old_baseline = old_baseline | {
-                k: v for k, v in new_baseline.items() if v["kind"] in ("integration", "app")
+        if old_baseline and self.memory.version != VERSION:
+            # Eine andere Fassung des Hausbuchs liest Integrationen anders aus. Das ist keine
+            # Änderung am Haus.
+            parts = ("integration", "app")
+            old_baseline = {k: v for k, v in old_baseline.items() if v["kind"] not in parts} | {
+                k: v for k, v in new_baseline.items() if v["kind"] in parts
             }
         changes = change_rules.compare(
             old_baseline, new_baseline, complete=complete, language=self.language
@@ -856,6 +859,7 @@ class Builder:
             "meta": {
                 "created": self.now.isoformat(),
                 "ha_version": self.snap.ha_version,
+                "version": VERSION,
                 "location": scrub_text(self.snap.location, self.context),
                 "language": self.language,
                 "complete": complete,

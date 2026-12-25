@@ -42,7 +42,7 @@ function keys(app) {
   return h("article", {}, h("div", { class: "ahead" }, h("h2", {}, t("nav.access"))), h("p", {}, t("ac.lead")),
     list("own", a.own, (o) => [h("b", {}, o.title), ` ${[o.where, o.text].filter(Boolean).join(" – ")}`]),
     list("accounts", a.accounts?.filter((u) => u.active), (u) => `${u.name} (${t(u.owner ? "ac.owner" : u.admin ? "ac.admin" : "ac.user")})`),
-    list("services", a.services, (s) => [h("b", {}, s.name), ` ${[s.title !== s.name && s.title, s.account && t("ac.account", { x: s.account }), s.host && t("ac.host", { x: s.host })].filter(Boolean).join(", ")}`]),
+    list("services", a.services, (s) => [h("b", {}, s.name), ` ${[s.title !== s.name && s.title, s.account && t("ac.account", { x: s.account }), s.host && t("ac.host", { x: s.host }), s.file && t("ac.stored", { file: s.file, f: (s.fields || []).join(", ") })].filter(Boolean).join(", ")}`]),
     list("secrets", a.secrets, (s) => [h("b", {}, s.name), ` ${at(s)}`]),
     list("plain", a.plain, (p) => [h("b", {}, p.name || t(p.kind === "comment" ? "ac.comment" : "ac.intext")), ` ${at(p)}`]),
     h("p", { class: "small" }, t("ac.apps")));

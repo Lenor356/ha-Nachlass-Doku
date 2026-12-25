@@ -21,7 +21,14 @@ def entity(entity_id: str, platform: str, **extra: Any) -> Any:
 
 
 def entry(domain: str, title: str, **extra: Any) -> Any:
-    values = {"data": {}, "options": {}, "state": "loaded", "disabled_by": None, "subentries": {}}
+    values = {
+        "data": {},
+        "options": {},
+        "state": "loaded",
+        "disabled_by": None,
+        "subentries": {},
+        "entry_id": "E1",
+    }
     return SimpleNamespace(domain=domain, title=title, **{**values, **extra})
 
 
@@ -226,3 +233,25 @@ def test_sensors_are_never_operable_and_plain_addresses_are_shown() -> None:
         part = builder(snap).integration("zukunft_xy")
         assert SECRET not in json.dumps(part), text
     assert build.app({"slug": "x_zukunft"})["about"]["related"] == ["integration:zukunft_xy"]
+
+
+def test_hidden_values_name_their_place() -> None:
+    part = builder(snapshot()).integration("zukunft_xy")
+    setup = part["about"]["setups"][0]
+    assert setup["file"] == ".storage/core.config_entries" and setup["entry"] == "E1"
+    assert setup["link"] == "/config/integrations/integration/zukunft_xy#config_entry=E1"
+    app = builder(snapshot()).app(APP)
+    assert app["about"]["config_link"] == "/config/app/a0b1_neuheit/config"
+
+
+def test_choices_and_amounts_are_shown_but_never_a_password() -> None:
+    snap = snapshot()
+    prefix = "component.zukunft_xy"
+    for name, label in (("art", "Art"), ("max_tokens", "Maximalzahl Token"), ("kennwort", "PW")):
+        snap.translations[f"{prefix}.config.step.user.data.{name}"] = label
+    snap.translations[f"{prefix}.selector.art.options.mode1"] = "Senkrecht"
+    data = {"art": "mode1", "max_tokens": 3000, "kennwort": "mode1", "code": 4711}
+    snap.entries = [entry("zukunft_xy", "a", data=data)]
+    setup = builder(snap).integration("zukunft_xy")["about"]["setups"][0]
+    values = {s["name"]: s["value"] for s in setup["settings"]}
+    assert values == {"art": "Senkrecht", "max_tokens": "3000", "kennwort": None, "code": None}

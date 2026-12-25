@@ -181,6 +181,7 @@ _LABELS = {
     "setups": ("Einrichtungen", "Setups"),
     "settings": ("Einstellungen", "Settings"),
     "hidden": ("gespeichert, wird hier nicht gezeigt", "stored, not shown here"),
+    "in_app": ("Konfiguration der App", "app configuration"),
     "yaml": ("In YAML", "In YAML"),
     "controls": ("Steuert", "Controls"),
     "ports": ("Anschlüsse", "Ports"),
@@ -437,6 +438,9 @@ class _Document:
                     [
                         Strong(s["name"]),
                         ": " + ", ".join(x for x in (s["title"], s["account"], s["host"]) if x),
+                        f" ({s['file']}, " if s.get("file") else "",
+                        Code(", ".join(s.get("fields") or ())) if s.get("file") else "",
+                        ")" if s.get("file") else "",
                     ]
                     for s in access.get("services") or ()
                 ],
@@ -529,11 +533,23 @@ class _Document:
                 self._part_details(self._clean(obj, _OWN_OBJECT_TEXTS), blocks)
             self.blocks.append(("item", shown["name"], f"{kind[0]}{number}", blocks))
 
-    def _settings(self, settings: Iterable[Mapping[str, Any]]) -> list[Line]:
-        return [
-            [Strong(s["label"]), f": {self.label('hidden') if s['value'] is None else s['value']}"]
-            for s in settings
-        ]
+    def _settings(self, settings: Iterable[Mapping[str, Any]], file: str = "") -> list[Line]:
+        """Einstellungen; statt eines verborgenen Werts der Ort, an dem er steht."""
+        rows: list[Line] = []
+        for s in settings:
+            if s["value"] is None:
+                place = file or self.label("in_app")
+                rows.append(
+                    [
+                        Strong(s["label"]),
+                        f": {self.label('hidden')} ({place}, ",
+                        Code(s["name"]),
+                        ")",
+                    ]
+                )
+            else:
+                rows.append([Strong(s["label"]), f": {s['value']}"])
+        return rows
 
     def _part_details(self, obj: Mapping[str, Any], blocks: list[Block]) -> None:
         about = obj["about"]
@@ -544,11 +560,11 @@ class _Document:
             add(("p", [Strong(f"{self.label('notes')}: "), note["text"]]))
         for setup in about.get("setups") or ():
             add(("h", 4, f"{setup['title'] or obj['name']} ({setup['state_text']})", ""))
-            if rows := self._settings(setup["settings"]):
+            if rows := self._settings(setup["settings"], setup.get("file", "")):
                 add(("list", rows))
             for part in setup["parts"]:
                 add(("p", [Strong(part["title"])]))
-                if rows := self._settings(part["settings"]):
+                if rows := self._settings(part["settings"], setup.get("file", "")):
                     add(("list", rows))
         if rows := self._settings(about.get("settings") or ()):
             add(("h", 4, self.label("settings"), ""))

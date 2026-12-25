@@ -43,6 +43,7 @@ from .const import (
     DEFAULT_TIME,
     LANGUAGE_AUTO,
     LEVEL_PUBLIC,
+    VERSION,
 )
 from .models import short_hash, stable_id
 from .store import BookData, HausbuchStore, SaveError
@@ -191,6 +192,10 @@ class Runner:
         """Ob das Buch noch in der vorher eingestellten Sprache geschrieben ist."""
         return self.data is not None and self.data.book["meta"]["language"] != self.language
 
+    def from_other_version(self) -> bool:
+        """Ob eine andere Fassung des Hausbuchs das Buch geschrieben hat."""
+        return self.data is not None and self.data.book["meta"].get("version") != VERSION
+
     def is_overdue(self, now: datetime) -> bool:
         """Ob der letzte geplante Lauf ausgefallen ist, etwa weil HA aus war."""
         if self.data is None:
@@ -289,6 +294,7 @@ class Runner:
             user=_copy(self.store.user),
             baseline=base.get("items"),
             baseline_date=base.get("date"),
+            version=base.get("version"),
             chapters=self.store.memory.get("chapters") or {},
             unavailable_since=self.store.memory.get("unavailable_since") or {},
             change_log=self.store.memory.get("change_log") or [],
@@ -362,7 +368,11 @@ class Runner:
             # Vergleichsstand ist immer der letzte vollständige Lauf.
             if result.book["meta"]["complete"]:
                 await self.store.async_save_baseline(
-                    {"date": result.book["meta"]["created"], "items": result.baseline}
+                    {
+                        "date": result.book["meta"]["created"],
+                        "version": VERSION,
+                        "items": result.baseline,
+                    }
                 )
             await self.store.async_save_book(data)
             self.save_failed = False

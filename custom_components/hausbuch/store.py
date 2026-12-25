@@ -108,7 +108,8 @@ def _clean_baseline(raw: Mapping[str, Any]) -> dict[str, Any]:
         item.setdefault("config", None)
     # Ein halber Vergleichsstand würde alles Fehlende als „neu“ melden.
     whole = isinstance(raw.get("items"), Mapping) and len(items) == len(raw["items"])
-    return {"date": raw.get("date"), "items": items} if whole else {}
+    kept = {k: v for k, v in raw.items() if k in ("date", "version")}
+    return {"date": None, **kept, "items": items} if whole else {}
 
 
 def _clean_ai(raw: Mapping[str, Any]) -> dict[str, Any]:

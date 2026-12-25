@@ -636,6 +636,8 @@ def main() -> None:
                 process.kill()
     lines = [x for x in log.read_text(encoding="utf-8").splitlines() if "hausbuch" in x.lower()]
     report["log"] = [x for x in lines if "not been tested" not in x][:20]
+    broken = [x for x in lines if "unvollständig" in x]
+    assert not broken, broken
     print(json.dumps(report, indent=1, ensure_ascii=False))
     if not options.keep:
         shutil.rmtree(folder)

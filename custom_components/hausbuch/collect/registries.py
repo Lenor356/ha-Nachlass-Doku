@@ -145,7 +145,7 @@ async def async_snapshot(hass: HomeAssistant, language: str | None = None) -> Sn
         if entry_domain in snap.integrations:
             snap.integrations[entry_domain]["description"] = text
     await asyncio.sleep(0)
-    for category in ("title", "config", "options", "config_subentries", "services"):
+    for category in ("title", "config", "options", "config_subentries", "services", "selector"):
         try:
             snap.translations |= await async_get_translations(
                 hass, snap.language, category, set(snap.integrations)

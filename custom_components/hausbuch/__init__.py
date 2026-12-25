@@ -63,7 +63,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: HausbuchConfigEntry) -> 
         # Erster Lauf, oder der Monatslauf fiel aus, weil HA zu der Zeit nicht lief.
         if runner.is_overdue(dt_util.now()):
             runner.start()
-        elif runner.speaks_other_language():
+        elif runner.speaks_other_language() or runner.from_other_version():
+            # Nach einem Update gleich neu lesen, sonst stünden alte Fehler bis zum Monatslauf da.
             runner.start(ai=False)
 
     entry.async_on_unload(async_at_started(hass, started))

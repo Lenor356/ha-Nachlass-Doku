@@ -14,6 +14,7 @@ import re
 from typing import Any
 from urllib.parse import quote
 
+from ..collect.access import ENTRY_FILE, entry_link
 from ..collect.redact import REDACTED, RedactionContext, is_sensitive_field, redact, scrub_text
 from ..const import DOMAIN, LOGIC_KINDS
 from ..models import Snapshot
@@ -56,6 +57,8 @@ _OPEN_FIELDS = frozenset(
     "device usb_path baudrate path filename folder country country_code region language currency "
     "unit unit_id slave slave_id scan_interval interval timeout ssl verify_ssl tls entity_id "
     "entities area zone radius discovery discovery_prefix connection_type transport version "
+    "chat_model llm_hass_api location_name calendar_name todo_list_name station station_id "
+    "station_name site api_provider "
     "topic topic_prefix mqtt_topic discovery_topic tunnel_endpoint_ia individual_address multicast_group multicast_port local_ip".split()
 )
 _OPEN_VALUE = re.compile(
@@ -65,9 +68,24 @@ _OPEN_VALUE = re.compile(
 )
 
 
+# Reine Mengen und Zeiten, auch wenn „tokens“ nach Zugang klingt.
+_AMOUNT = re.compile(
+    r"(?:^|_)(?:max_?tokens|tokens|budget|threshold|limit|size|count|timeout|interval|duration|"
+    r"seconds|minutes|hours|days|port)$"
+)
+
+
+def _is_amount(name: str, value: Any) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and bool(_AMOUNT.search(name.lower()))
+    )
+
+
 def _harmless(name: str, value: Any, known: Container[str]) -> bool:
     """Darf ein Wert aus dem Zugangsteil im Buch stehen?"""
-    if isinstance(value, bool) or name.lower() in _OPEN_FIELDS:
+    if isinstance(value, bool) or name.lower() in _OPEN_FIELDS or _is_amount(name, value):
         return True
     if isinstance(value, (int, float)):
         return abs(value) < 1000
@@ -118,6 +136,8 @@ def _setting(
     if value is None or value in ("", [], {}):
         return None
     shown = label or name
+    if isinstance(value, bool) or _is_amount(name, value):
+        return {"name": name, "label": shown, "value": _text(value, language)}
     clean = redact({name: value}, context=context)[name]
     text = " ".join(_text(clean, language).split())
     # Verrät erst die Beschriftung, dass es um ein Passwort geht, zählt das genauso.
@@ -138,6 +158,7 @@ class _Labels:
         self.fields: dict[tuple[str, str], str] = {}
         self.titles: dict[str, str] = {}
         self.actions: dict[tuple[str, str], dict[str, str]] = defaultdict(dict)
+        self.choices: dict[str, dict[str, str]] = defaultdict(dict)
         for key, text in translations.items():
             parts = key.split(".")
             if len(parts) < 3 or parts[0] != "component" or not isinstance(text, str):
@@ -147,6 +168,8 @@ class _Labels:
                 self.titles[domain] = text
             elif parts[2] == "services" and len(parts) == 5 and parts[4] in ("name", "description"):
                 self.actions[domain, parts[3]][parts[4]] = text
+            elif parts[2] == "selector" and len(parts) == 6 and parts[4] == "options":
+                self.choices[domain].setdefault(parts[5], text)
             elif parts[2] in ("config", "options", "config_subentries") and "data" in parts:
                 at = parts.index("data")
                 if at + 2 == len(parts) and "[%key" not in text:
@@ -271,6 +294,14 @@ class PartBuilder:
 
     # ---- Integration --------------------------------------------------------------------
 
+    def _choice(self, domain: str, name: str, label: str | None, value: Any) -> str | None:
+        """Text einer Auswahl, die der Dialog selbst anbietet. So etwas ist nie geheim."""
+        if not isinstance(value, str) or is_sensitive_field(name):
+            return None
+        if is_sensitive_field(re.sub(r"[^\w]+", "_", label or "")):
+            return None
+        return self.labels.choices.get(domain, {}).get(value)
+
     def _settings(self, domain: str, options: Any, data: Any) -> list[dict[str, Any]]:
         """Optionen vollständig, Zugangsteil nur, soweit ein Dialog danach gefragt hat.
 
@@ -284,6 +315,14 @@ class PartBuilder:
             for name, value in source.items():
                 label = self.labels.field(domain, str(name))
                 if str(name) in found or (needs_label and label is None):
+                    continue
+                choice = self._choice(domain, str(name), label, value)
+                if choice:
+                    found[str(name)] = {
+                        "name": str(name),
+                        "label": self._clean(label or name),
+                        "value": choice,
+                    }
                     continue
                 item = _setting(
                     str(name),
@@ -313,6 +352,11 @@ class PartBuilder:
                     if state in _STATES
                     else state,
                     "settings": self._settings(domain, entry.options, entry.data),
+                    # Fundort der verborgenen Werte, damit ein Nachfolger weiß, wo sie liegen.
+                    "entry": entry.entry_id,
+                    "file": ENTRY_FILE,
+                    "link": entry_link(domain, entry.entry_id),
+                    "reconfigure": bool(getattr(entry, "supports_reconfigure", False)),
                     "parts": [
                         {
                             "title": self._clean(sub.title),
@@ -558,6 +602,7 @@ class PartBuilder:
                 "version": version,
                 "docs": app.get("url"),
                 "settings": settings[:_MAX_SETTINGS],
+                "config_link": f"/config/app/{quote(slug, safe='')}/config",
                 "ports": ports[:_MAX_LIST],
                 "rights": [t(lang, f"part.right.{r}") for r in _RIGHTS if app.get(r)],
                 "related": related,

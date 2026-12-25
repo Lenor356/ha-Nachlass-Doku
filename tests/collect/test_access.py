@@ -52,16 +52,18 @@ def test_scan_names_places_but_never_values(tmp_path: Path) -> None:
 def test_entries_show_account_but_not_the_login() -> None:
     entries = [
         SimpleNamespace(
+            entry_id="E1",
             domain="mqtt",
             title="Broker",
             data={"host": "192.0.2.1", "username": "haus", "password": "geheim77"},
         ),
         SimpleNamespace(
+            entry_id="E1",
             domain="cloudy",
             title="Konto",
             data={"url": "https://a:hunter2x@example.org/x", "auth": {"token": "abcTOKEN99"}},
         ),
-        SimpleNamespace(domain="sun", title="Sonne", data={"latitude": 1.0}),
+        SimpleNamespace(entry_id="E1", domain="sun", title="Sonne", data={"latitude": 1.0}),
     ]
     result = read_entries(entries, {"mqtt": "MQTT"}, RedactionContext())
     assert [e["domain"] for e in result] == ["cloudy", "mqtt"]

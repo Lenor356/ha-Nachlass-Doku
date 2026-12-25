@@ -211,7 +211,10 @@ def extra(page_for):
     text = page.locator("main").inner_text()
     for words in (
         "/dev/ttyUSB0",
-        "wird hier nicht gezeigt",
+        "nicht angezeigt",
+        ".storage/core.config_entries",
+        "01ABC",
+        "Neu konfigurieren",
         "Anlernen erlauben",
         "Licht bei Bewegung",
     ):
@@ -224,6 +227,7 @@ def extra(page_for):
     page.evaluate("()=>window.panel.app.go('/hausbuch/object/app:mosquitto')")
     page.wait_for_timeout(400)
     assert "Port 1883" in page.locator("main").inner_text()
+    assert page.locator("main a[href='/config/app/mosquitto/config']").count() == 1
     page.close()
     page = page_for("case=first&path=/changes")
     assert (

@@ -11,11 +11,13 @@ import os
 from pathlib import Path
 import re
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from .redact import REDACTED, RedactionContext, is_sensitive_field, redact, scrub_text
 
 SECRETS = "secrets.yaml"
+# Hier legt Home Assistant ab, was in den Einrichtungsdialogen eingegeben wurde.
+ENTRY_FILE = ".storage/core.config_entries"
 _MAX_FILES = 2000
 _MAX_BYTES = 2_000_000
 _MAX_LINE = 1000
@@ -115,6 +117,12 @@ def scan_files(config_dir: str) -> dict[str, list[dict[str, Any]]]:
     return {"secrets": secrets, "plain": plain}
 
 
+def entry_link(domain: str, entry_id: str) -> str:
+    """Seite der Integration, die passende Einrichtung wird dort hervorgehoben."""
+    page = f"/config/integrations/integration/{quote(domain, safe='')}"
+    return f"{page}#config_entry={quote(str(entry_id), safe='')}"
+
+
 def _names(value: Any, depth: int = 0) -> set[str]:
     """Namen heikler Felder mit Inhalt, ohne deren Wert."""
     found: set[str] = set()
@@ -164,7 +172,9 @@ def read_entries(
                 "account": _plain(data.get("username") or data.get("email"), context),
                 "host": _plain(_host(data), context),
                 "fields": sorted(fields)[:8],
-                "link": f"/config/integrations/integration/{entry.domain}",
+                "file": ENTRY_FILE,
+                "entry": entry.entry_id,
+                "link": entry_link(entry.domain, entry.entry_id),
             }
         )
     return sorted(found, key=lambda e: (e["name"].casefold(), e["title"].casefold()))
