@@ -5,6 +5,106 @@ from __future__ import annotations
 from typing import Any
 
 _TEXTS: dict[str, tuple[str, str]] = {
+    "unknown_hub.title": (
+        "„{object}“ benutzt die Modbus-Verbindung „{name}“, die es nicht gibt",
+        "“{object}” uses the Modbus connection “{name}”, which does not exist",
+    ),
+    "unknown_hub.detail": (
+        "In der gelesenen YAML-Konfiguration ist keine Verbindung mit diesem Namen angelegt. Der Aufruf schlägt dann fehl.",
+        "The YAML configuration read here has no connection with this name. The call then fails.",
+    ),
+    "unknown_hub.check": (
+        "Namen der Verbindung mit dem Abschnitt „modbus“ vergleichen.",
+        "Compare the name with the “modbus” section.",
+    ),
+    "yaml.unclear": (
+        "In der YAML-Konfiguration stehen {count} Einträge mit diesem Namen ({places}). Welcher hierher gehört, ist nicht sicher.",
+        "The YAML configuration contains {count} entries with this name ({places}). Which one belongs here is not certain.",
+    ),
+    "cov.just_started": (
+        "Home Assistant war beim Lesen erst {minutes} Minuten in Betrieb. {count} Werte fehlten noch und wurden nicht als Befund gezählt.",
+        "Home Assistant had only been running for {minutes} minutes. {count} values were still missing and were not counted as findings.",
+    ),
+    "part.app.error": (
+        "Sie meldet einen Fehler und läuft nicht.",
+        "It reports an error and is not running.",
+    ),
+    "app_down.title": (
+        "Die App „{object}“ meldet einen Fehler und läuft nicht",
+        "The app “{object}” reports an error and is not running",
+    ),
+    "app_down.detail": (
+        "Alles, was von ihr kommt, fehlt so lange. Die Ursache steht im Protokoll der App.",
+        "Everything it provides is missing until then. The cause is in the log of the app.",
+    ),
+    "app_down.check": (
+        "Protokoll der App lesen, dann neu starten.",
+        "Read the log of the app, then restart it.",
+    ),
+    "source_down.title": (
+        "„{name}“ fehlt, weil die Integration „{integration}“ nicht läuft",
+        "“{name}” is missing because the integration “{integration}” is not running",
+    ),
+    "source_down.detail": (
+        "Benutzt wird es von: {users}.",
+        "It is used by: {users}.",
+    ),
+    "source_down.check": (
+        "Die Integration in Home Assistant öffnen, dort steht der Fehler.",
+        "Open the integration in Home Assistant, the error is shown there.",
+    ),
+    "source_down.group.title": (
+        "Die Integration „{object}“ läuft zurzeit nicht, deshalb fehlen {count} benutzte Werte",
+        "The integration “{object}” is not running, so {count} used values are missing",
+    ),
+    "source_down.group.detail": (
+        "{list}",
+        "{list}",
+    ),
+    "source_down.group.check": (
+        "Die Integration in Home Assistant öffnen, dort steht der Fehler.",
+        "Open the integration in Home Assistant, the error is shown there.",
+    ),
+    "idle_input.title": (
+        "In „{object}“ ist „{name}“ eingetragen, wird aber nie ausgeführt",
+        "“{object}” contains “{name}”, but it never runs",
+    ),
+    "idle_input.detail": (
+        "Mit den jetzigen Einstellungen des Blueprints kommt dieser Schritt nie zum Zug.",
+        "With the current settings of the blueprint this step is never reached.",
+    ),
+    "idle_input.check": (
+        "Im Blueprint nachsehen, ob dafür noch ein Schalter eingeschaltet werden muss.",
+        "Check the blueprint for an option that must be enabled.",
+    ),
+    "no_message.title": (
+        "„{object}“ will eine Nachricht ohne Text schicken",
+        "“{object}” tries to send a message without a text",
+    ),
+    "no_message.detail": (
+        "Home Assistant lehnt so einen Aufruf mit einem Fehler ab, die Nachricht kommt also nie an.",
+        "Home Assistant rejects such a call with an error, so the message never arrives.",
+    ),
+    "no_message.check": (
+        "Im Schritt einen Nachrichtentext eintragen.",
+        "Enter a message text in this step.",
+    ),
+    "no_effect.title": (
+        "„{object}“ lässt sich bedienen, es reagiert aber nichts darauf",
+        "“{object}” can be operated, but nothing reacts to it",
+    ),
+    "no_effect.detail": (
+        "Er wird angezeigt, umgeschaltet oder ist für Sprachassistenten freigegeben, aber kein gelesener Ablauf wertet ihn aus.",
+        "It is shown, switched or exposed to voice assistants, but no routine read here evaluates it.",
+    ),
+    "no_effect.check": (
+        "Prüfen, ob ein Ablauf dafür fehlt oder abgeschafft wurde.",
+        "Check whether a routine for it is missing or was removed.",
+    ),
+    "op.event": (
+        "Taste oder Tag (Ereignis „{name}“) startet „{object}“",
+        "Button or tag (event “{name}”) starts “{object}”",
+    ),
     "energy": ("Energie-Dashboard", "Energy dashboard"),
     # Kapitel
     "rest": ("Sonstiges", "Miscellaneous"),

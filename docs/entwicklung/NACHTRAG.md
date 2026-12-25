@@ -65,3 +65,12 @@
   Herkunft jedes Werts. Unbekannte Arten und Felder erscheinen mit ihrem technischen Namen.
 - `book.yaml: [{section, name, package, file, line, count}]`: alle Abschnitte der YAML-Konfiguration.
 - `steps[].label`: Kurzname einer Nachricht fürs Schaubild.
+- Angaben, die der Satz nicht wiedergibt, fehlen nie still: Der Auslöser bekommt „weitere Einschränkung im Code“
+  (`_TRIGGER_FIELDS`).
+- `edges_out[].idle`: Ziel steht im Ablauf, wird mit den Einstellungen des Blueprints aber nie erreicht. Zählt nicht für
+  Raum und Schaubild. `steps[].rejected`: Diesen Aufruf lehnt Home Assistant ab.
+- `areas[].entities`: Zahl der bedienbaren Entitäten je Art, weil etwa bei KNX alles an einem einzigen Gerät hängt.
+- Der automatische Lauf wartet nach dem HA-Start 15 Minuten, nur der allererste läuft sofort. Kürzer nach dem Start
+  zählt „nicht verfügbar“ nicht als Befund, das steht dann unter „Was gelesen wurde“.
+- YAML-Einträge ohne `unique_id` gehören zu Entitäten ohne Registrierungseintrag. Bei mehreren gleichnamigen wird nicht
+  geraten, das Buch nennt alle Fundorte.

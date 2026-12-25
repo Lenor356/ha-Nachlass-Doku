@@ -15,7 +15,7 @@ from ..collect.dashboards import read_dashboard, uses_strategy
 from ..collect.redact import Pseudonymizer, RedactionContext, SecretIndex, redact, scrub_text
 from ..collect.refs import config_refs, knx_addresses, logic_refs, pyscript_functions
 from ..collect.registries import Index, object_link
-from ..const import LOGIC_KINDS, SCHEMA_VERSION, VERSION
+from ..const import LOGIC_KINDS, SCHEMA_VERSION, VERSION, uptime
 from ..models import Ref, RefResult, Snapshot, coverage, edges_from, short_hash, stable_id
 from . import changes as change_rules, chapters as chapter_rules, energy, moved
 from .findings import FindingBuilder
@@ -279,7 +279,7 @@ class Builder:
                 obj = self._add(
                     item.entity_id,
                     item.kind,
-                    item.name,
+                    self.index.name_of(item.entity_id),
                     config=config,
                     source=logic.source_type(item.file, item.blueprint, has_config),
                     file=item.file,
@@ -368,6 +368,21 @@ class Builder:
             except Exception:
                 _LOGGER.debug("Entität %s fehlgeschlagen", entity_id, exc_info=True)
                 self.errors.append(entity_id)
+        for entity_id, found in self.definitions.unclear.items():
+            if entity_id in self.full:
+                continue
+            first = found[0]
+            obj = self._add(
+                entity_id,
+                "entity",
+                self.index.name_of(entity_id),
+                config={},
+                source="yaml",
+                file=first.file,
+                section=first.section,
+            )
+            places = ", ".join(f"{d.file}:{d.line}" for d in found[:6])
+            obj["description"] = t(self.language, "yaml.unclear", count=len(found), places=places)
         store = self.snap.storage.get("knx/config_store.json")
         entities = store.get("entities") if isinstance(store, Mapping) else None
         for domain, items in entities.items() if isinstance(entities, Mapping) else ():
@@ -621,6 +636,20 @@ class Builder:
                 obj["summary"] = explained.get("summary") or None
                 obj["steps"] = explained.get("steps") or []
                 obj["mode_text"] = explained.get("mode_text") or None
+                if obj["source"]["blueprint"] and explained.get("never"):
+                    self._mark_idle(obj, explained.get("named") or ())
+
+    @staticmethod
+    def _mark_idle(obj: dict[str, Any], named: Iterable[str]) -> None:
+        """Verknüpfungen zu Schritten kennzeichnen, die mit den Einstellungen nie laufen."""
+        shown = set(named)
+        for edge in obj["edges_out"]:
+            if (
+                edge["type"] in ("controls", "calls")
+                and not edge["to"].startswith(("ext:", "device:"))
+                and edge["to"] not in shown
+            ):
+                edge["idle"] = True
 
     # ---- Zusammensetzen -----------------------------------------------------------------
 
@@ -702,6 +731,8 @@ class Builder:
             # Räume, in die ein Ablauf hineinwirkt, mit dem, was er dort anfasst
             reach: dict[str, dict[str, None]] = defaultdict(dict)
             for edge in obj["edges_out"]:
+                if edge.get("idle"):
+                    continue
                 if edge["type"] in ("controls", "triggers") and edge["to"] in visible:
                     if area := visible[edge["to"]]["area"]:
                         reach[area][edge["to"]] = None
@@ -714,6 +745,16 @@ class Builder:
                     entities = [x for x in things if not x.startswith("device:")]
                     also[area][object_id] = (entities or list(things))[:4]
         devices = Counter(d.area_id for d in self.snap.devices if d.area_id)
+        things: dict[str, Counter[str]] = defaultdict(Counter)
+        for entity_id in self.index.states:
+            entry = self.index.entries.get(entity_id)
+            if entry and (entry.hidden_by or entry.entity_category):
+                continue
+            domain = entity_id.split(".", 1)[0]
+            if domain not in ("automation", "script", "scene", "update", "event") and (
+                room := self.index.area_of(entity_id)
+            ):
+                things[room][domain] += 1
         result = []
         for area in self.snap.areas:
             floor = self.index.floors.get(area.floor_id or "")
@@ -726,6 +767,7 @@ class Builder:
                     "icon": area.icon,
                     "link": object_link("area", area.id, None, None),
                     "devices": devices.get(area.id, 0),
+                    "entities": dict(things[area.id].most_common()),
                     "objects": here.get(area.id, []),
                     "also": [{"id": o, "via": via} for o, via in also.get(area.id, {}).items()],
                 }
@@ -771,6 +813,9 @@ class Builder:
             unavailable_since=since,
             mentions=self.mentions,
             exposed={o for o in visible if self.index.is_exposed(o)},
+            uptime=uptime(),
+            hubs=self._modbus_names(),
+            origin_of=self._origins(visible),
             sources_complete=complete,
             configs={o: v["config"] for o, v in visible.items() if v["kind"] == "helper"},
             broken=self.broken,
@@ -781,6 +826,19 @@ class Builder:
             },
         )
         findings = rules.build()
+        if rules.skipped:
+            items.append(
+                coverage(
+                    "analysis",
+                    "partial",
+                    t(
+                        self.language,
+                        "cov.just_started",
+                        minutes=max(1, int(uptime() // 60)),
+                        count=rules.skipped,
+                    ),
+                )
+            )
         for finding in findings:
             self.full[finding["object"]]["findings"].append(finding["id"])
         self._check()
@@ -832,6 +890,9 @@ class Builder:
             def fresh(entry: Mapping[str, Any]) -> bool:
                 return entry["kind"] in ("integration", "app", "entity")
 
+            for key, entry in old_baseline.items():
+                if key in new_baseline:  # Die Fassung liest Namen vielleicht anders.
+                    entry["name"] = new_baseline[key]["name"]
             known_kinds = {v["kind"] for v in old_baseline.values()}
             old_baseline = {k: v for k, v in old_baseline.items() if not fresh(v)} | {
                 k: v
@@ -937,6 +998,33 @@ class Builder:
             moves,
             rules.moved,
         )
+
+    def _modbus_names(self) -> set[str] | None:
+        """Alle Modbus-Verbindungen, oder nichts, wenn die YAML nicht ganz lesbar war."""
+        if self.snap.yaml.errors:
+            return None
+        names = set()
+        for _package, part in self.snap.yaml.parts:
+            for key, value in part.items():
+                if str(key).split(" ", 1)[0] == "modbus":
+                    hubs = value if isinstance(value, list) else [value]
+                    names |= {
+                        str(x.get("name", "modbus_hub")) for x in hubs if isinstance(x, Mapping)
+                    }
+        return names
+
+    def _origins(self, visible: Mapping[str, Any]) -> dict[str, tuple[str, bool]]:
+        """Entität → Integration und ob deren Einrichtung gerade läuft."""
+        loaded = {
+            e.entry_id: str(getattr(e.state, "value", e.state)) == "loaded"
+            for e in self.snap.entries
+        }
+        result = {}
+        for entity_id in visible:
+            entry = self.index.entries.get(entity_id)
+            if entry is not None and entry.config_entry_id in loaded:
+                result[entity_id] = (entry.platform, loaded[entry.config_entry_id])
+        return result
 
     def _energy(self) -> list[dict[str, Any]]:
         """Einträge des Energie-Dashboards samt Herkunft jedes Werts."""

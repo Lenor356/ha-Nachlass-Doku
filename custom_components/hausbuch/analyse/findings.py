@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Mapping
 from datetime import datetime
+import re
 from typing import Any
 
 from ..collect.refs import seconds
@@ -24,6 +25,25 @@ def _duration(language: str, value: float) -> str:
     if value >= 7200:
         return t(language, "duration.hours", value=f"{value / 3600:g}"[:6])
     return t(language, "duration.minutes", value=f"{value / 60:g}"[:6])
+
+
+# So lange nach dem Start (Sekunden) gilt „nicht verfügbar“ noch nicht als Befund.
+_SETTLED = 890
+
+
+def _modbus_hubs(node: Any) -> set[str]:
+    """Fest eingetragene Verbindungen aller Modbus-Aufrufe eines Ablaufs."""
+    if isinstance(node, list):
+        return {hub for item in node for hub in _modbus_hubs(item)}
+    if not isinstance(node, Mapping):
+        return set()
+    found = {hub for item in node.values() for hub in _modbus_hubs(item)}
+    if str(node.get("action") or node.get("service") or "").startswith("modbus.write_"):
+        data = node.get("data")
+        hub = data.get("hub", "modbus_hub") if isinstance(data, Mapping) else "modbus_hub"
+        if isinstance(hub, str) and "{" not in hub and "•" not in hub:
+            found.add(hub)
+    return found
 
 
 class FindingBuilder:
@@ -48,6 +68,9 @@ class FindingBuilder:
         ignored: Mapping[str, Any],
         former: Mapping[str, str] | None = None,
         device_of: Mapping[str, str] | None = None,
+        uptime: float = 1e9,
+        origin_of: Mapping[str, tuple[str, bool]] | None = None,
+        hubs: set[str] | None = None,
     ) -> None:
         """Alle Eingaben sind fertige Daten, HA wird nicht mehr gebraucht."""
         self.objects = objects
@@ -66,6 +89,10 @@ class FindingBuilder:
         self.ignored = ignored
         self.former = former or {}
         self.device_of = device_of or {}
+        self.uptime = uptime
+        self.origin_of = origin_of or {}
+        self.skipped = 0
+        self.hubs = hubs
         self.moved: dict[str, str] = {}
         self.findings: dict[str, dict[str, Any]] = {}
 
@@ -114,8 +141,17 @@ class FindingBuilder:
                 self._automation(object_id, obj)
             elif obj["kind"] == "helper":
                 self._helper(object_id)
+            elif obj["kind"] == "app" and obj["about"].get("state") == "error":
+                self.add("app_down", "warning", "high", object_id)
             if object_id in self.broken:
                 self.add("broken", "warning", "high", object_id)
+            self._idle(object_id, obj)
+            self._hub(object_id)
+            if obj["kind"] in ("automation", "script") and any(
+                s.get("rejected") and not s["disabled"] for s in obj["steps"]
+            ):
+                severity = "info" if obj["state"] == "off" else "warning"
+                self.add("no_message", severity, "high", object_id)
         self._opposites()
         self._unavailable()
         self._group()
@@ -131,10 +167,14 @@ class FindingBuilder:
             rule, object_id = finding["rule"], finding["object"]
             if rule in ("missing_entity", "disabled_target"):
                 groups[rule, object_id].append(finding)
+            elif rule == "source_down":
+                groups[rule, f"integration:{self.origin_of[object_id][0]}"].append(finding)
             elif rule == "unavailable" and (device := self.device_of.get(object_id)):
                 groups[rule, device].append(finding)
         for (rule, owner), items in groups.items():
-            if len(items) < _MIN_GROUP or owner not in self.objects:
+            if owner not in self.objects or len(items) < (
+                2 if rule == "source_down" else _MIN_GROUP
+            ):
                 continue
             for item in items:
                 del self.findings[item["id"]]
@@ -157,6 +197,21 @@ class FindingBuilder:
                 self.findings[stable_id("f-", rule, self.objects[owner]["uid"], "group")][
                     "ignored"
                 ] = True
+
+    def _hub(self, object_id: str) -> None:
+        """Modbus-Verbindungen, die es in der YAML-Konfiguration nicht gibt."""
+        if self.hubs is None:
+            return
+        for name in sorted(_modbus_hubs(self.configs.get(object_id)) - self.hubs):
+            self.add("unknown_hub", "warning", "medium", object_id, name=name)
+
+    def _idle(self, object_id: str, obj: dict[str, Any]) -> None:
+        """Im Blueprint eingetragen, aber mit den Einstellungen nie ausgeführt."""
+        inputs = str(obj.get("blueprint_inputs") or "")
+        for target in dict.fromkeys(e["to"] for e in obj["edges_out"] if e.get("idle")):
+            if re.search(rf"{re.escape(target)}(?![\w.])", inputs):
+                name = self.objects[target]["name"] if target in self.objects else target
+                self.add("idle_input", "hint", "medium", object_id, target, name=name)
 
     def _missing(self, object_id: str, result: RefResult) -> None:
         places: dict[tuple[str, str], list[Any]] = defaultdict(list)
@@ -217,6 +272,14 @@ class FindingBuilder:
             short = duration is not None and 0 < duration < LONG_WAIT_SECONDS
             if used and config and not config.get("restore") and not short:
                 self.add("timer_restore", "hint", "high", object_id)
+        if object_id.startswith(("input_button.", "input_boolean.")):
+            # Dass etwas ihn zeigt oder umschaltet, heißt noch nicht, dass er etwas bewirkt.
+            edges = self.graph.into.get(object_id, ())
+            reacts = [e for e in edges if e["type"] not in ("shows", "controls")]
+            if (edges or object_id in self.exposed) and not (reacts or object_id in self.mentions):
+                certainty = "medium" if self.sources_complete else "low"
+                self.add("no_effect", "hint", certainty, object_id)
+                return
         if used or object_id in self.exposed:
             return
         if object_id.startswith("schedule."):
@@ -279,6 +342,22 @@ class FindingBuilder:
                     days = (self.now - datetime.fromisoformat(since)).days
                 except TypeError, ValueError:
                     days = 0
+            domain, loaded = self.origin_of.get(object_id, ("", True))
+            if self.uptime < _SETTLED and days < 1:
+                self.skipped += 1  # Kurz nach dem Start fehlt manches nur vorübergehend.
+                continue
+            if not loaded:
+                integration = self.objects.get(f"integration:{domain}", {}).get("name", domain)
+                self.add(
+                    "source_down",
+                    "warning",
+                    "high",
+                    object_id,
+                    name=obj["name"],
+                    integration=integration,
+                    users=names,
+                )
+                continue
             if state.attributes.get("restored"):
                 kind, severity, certainty = "restored", "warning", "high"
             elif days >= 1:

@@ -203,6 +203,9 @@ _LABELS = {
         "Diese Notizen gehören zu etwas, das es unter diesem Namen nicht mehr gibt.",
         "These notes belong to something that no longer exists under this name.",
     ),
+    "energy": ("Energie-Dashboard", "Energy dashboard"),
+    "yaml_files": ("YAML-Dateien", "YAML files"),
+    "from": ("kommt aus", "comes from"),
     "check": ("Prüfen", "Check"),
     "stale": ("vor der letzten Änderung geschrieben", "written before the last change"),
     "guess": ("KI-Vermutung", "AI guess"),
@@ -213,6 +216,29 @@ _LABELS = {
     "certainty.medium": ("wahrscheinlich", "likely"),
     "certainty.low": ("möglich", "possible"),
     "ai": ("KI-Text", "AI text"),
+}
+
+# Arten und Rollen im Energie-Dashboard; Unbekanntes erscheint mit seinem eigenen Namen
+_ENERGY = {
+    "grid": ("Stromnetz", "Grid"),
+    "solar": ("Sonnenstrom", "Solar"),
+    "battery": ("Speicher", "Battery"),
+    "gas": ("Gas", "Gas"),
+    "water": ("Wasser", "Water"),
+    "device_consumption": ("Einzelner Verbraucher", "Individual device"),
+    "device_consumption_water": ("Einzelner Wasserverbraucher", "Individual water device"),
+    "grid.stat_energy_from": ("Bezug aus dem Netz", "Drawn from the grid"),
+    "grid.stat_energy_to": ("Einspeisung ins Netz", "Fed into the grid"),
+    "solar.stat_energy_from": ("Erzeugung", "Production"),
+    "battery.stat_energy_from": ("Entladen", "Discharged"),
+    "battery.stat_energy_to": ("Geladen", "Charged"),
+    "stat_energy_from": ("Verbrauch", "Consumption"),
+    "stat_consumption": ("Verbrauch", "Consumption"),
+    "stat_rate": ("Leistung gerade", "Current power"),
+    "stat_cost": ("Kosten", "Cost"),
+    "stat_compensation": ("Vergütung", "Compensation"),
+    "entity_energy_price": ("Preis", "Price"),
+    "number_energy_price": ("Fester Preis", "Fixed price"),
 }
 
 
@@ -363,6 +389,8 @@ class _Document:
             self._chapter(number, chapter)
         if self.names is None:
             self._access()
+        self._energy()
+        self._yaml()
         self._rooms()
         self._findings()
         self._orphans()
@@ -463,6 +491,59 @@ class _Document:
                 add(("h", 3, self.label(key), ""))
                 add(("list", rows))
 
+    def _energy(self) -> None:
+        """Werte des Energie-Dashboards mit ihrer Herkunft."""
+        if not (sources := self.book.get("energy")):
+            return
+        self.blocks.append(("h", 2, self.label("energy"), "energy"))
+        items: list[Line] = []
+        for source in sources:
+            words = _ENERGY.get(source["type"])
+            kind = words[self.language] if words else str(source["type"]).replace("_", " ")
+            for row in source["rows"]:
+                words = _ENERGY.get(f"{source['type']}.{row['role']}") or _ENERGY.get(row["role"])
+                role = words[self.language] if words else row["role"].replace("_", " ")
+                head = f"{kind}, {source['name']}" if source["name"] else kind
+                line: Line = [Strong(f"{head}: "), f"{role}: "]
+                line.append(self.ref(row["id"]) if row["id"] else str(row["value"]))
+                obj = self.objects.get(row["id"]) or {}
+                if summary := _text(obj.get("summary")):
+                    line.append(f". {summary}")
+                kids = [kid["id"] for kid in (row.get("from") or {}).get("kids", ())]
+                if kids:
+                    line += [f" ({self.label('from')} ", *self.refs(kids, 8), ")"]
+                items.append(line)
+        self.blocks.append(("list", items))
+
+    def _yaml(self) -> None:
+        """Was in welcher YAML-Datei angelegt ist."""
+        files: dict[str, list[str]] = {}
+        for section in self.book.get("yaml") or ():
+            if section["file"]:
+                files.setdefault(section["file"], []).append(section["section"])
+        entities: dict[str, list[tuple[int, str]]] = {}
+        for object_id, obj in self.objects.items():
+            source = obj["source"]
+            if source["type"] == "yaml" and source["file"] and obj["kind"] != "dashboard":
+                entities.setdefault(source["file"], []).append((source["line"] or 0, object_id))
+        if not files and not entities:
+            return
+        self.blocks.append(("h", 2, self.label("yaml_files"), "yaml_files"))
+        for file in sorted(files.keys() | entities.keys()):
+            self.blocks.append(("h", 3, file, ""))
+            if sections := files.get(file):
+                self.blocks.append(("p", [", ".join(dict.fromkeys(sections))]))
+            rows: list[Line] = []
+            for line, object_id in sorted(entities.get(file, ())):
+                obj = self.objects[object_id]
+                item: Line = [self.ref(object_id), " (", Code(object_id)]
+                item.append(f", {self.label('line', line)})" if line else ")")
+                if summary := _text(obj.get("summary")):
+                    item.append(f": {summary}")
+                rows.append(item)
+            if rows:
+                self.blocks.append(("list", rows))
+
     def _rooms(self) -> None:
         self.blocks.append(("h", 2, self.label("rooms"), "rooms"))
         rows = [
@@ -499,6 +580,8 @@ class _Document:
         apps = ["apps"] if self.book.get("apps") else []
         return [
             *access,
+            *(["energy"] if self.book.get("energy") else []),
+            *(["yaml_files"] if self.book.get("yaml") else []),
             "rooms",
             "findings",
             *orphans,

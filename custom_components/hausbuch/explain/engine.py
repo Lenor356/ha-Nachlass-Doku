@@ -34,7 +34,7 @@ _REGISTRY_ID = re.compile(r"^[0-9a-f]{32}$")
 _ENTITY_IN_TEXT = re.compile(r"(?<![\w.])([a-z][a-z0-9_]*\.[a-z0-9_]+)(?![\w(])")
 _STATES_PATH = re.compile(r"\bstates\.([a-z_0-9]+\.[a-z0-9_]+)")
 _CLOCK = re.compile(r"^(\d{1,2}):(\d{2})(?::(\d{2}))?$")
-_PERIOD = re.compile(r"^([+-]?)(\d+):(\d{1,2})(?::(\d{1,2})(?:\.\d+)?)?$")
+_PERIOD = re.compile(r"^([+-]?)(\d+):(\d{1,2})(?::(\d{1,2}(?:\.\d+)?))?$")
 _QUOTED = re.compile(r"(‚[^‘]*‘|„[^“]*“)")
 _NOT_DATA = frozenset({"alias", "note", "enabled", "id", "variables", "metadata"})
 _WEEK = tuple(texts_de.WEEKDAYS)
@@ -114,7 +114,8 @@ class Phrases:
         self.names = names if isinstance(names, Mapping) else {}
         self.reader = TemplateReader(self)
         self.codes: list[str] = []
-        self.triggers: dict[str, int] = {}
+        self.named_ids: set[str] = set()  # Entitäten, die im Text vorkommen
+        self.triggers: dict[str, list[int]] = {}
         # Was die Konfiguration an Namen kennt: ("field" | "var", Bezeichnung)
         self.variable_names: dict[str, tuple[str, str]] = {}
         self.constants: dict[str, Any] = {}
@@ -123,6 +124,7 @@ class Phrases:
         # Kennungen der Auslöser, die etwas bewirken; ``None``: nicht untersucht
         self.live: set[str] | None = None
         self.short = False
+        self.rejected = False  # Diesen Aufruf lehnt Home Assistant ab.
 
     # -- Grundbausteine -----------------------------------------------------------------------
 
@@ -211,6 +213,7 @@ class Phrases:
     def entity(self, value: Any) -> str:
         """Name einer Entität, sonst ihre Kennung."""
         key = str(value).strip()
+        self.named_ids.add(key)
         name = self._lookup(key)
         if name:
             return self.quote(name)
@@ -238,6 +241,12 @@ class Phrases:
             value = "on" if value else "off"
         raw = str(value)
         domain = str(entity).split(".")[0]
+        if domain == "binary_sensor" and raw in ("on", "off"):
+            # Das Klassenwort steht nie allein: Mancher Melder ist umgekehrt eingerichtet.
+            words = self.x.CLASSES.get(self._lookup(f"class:{entity}") or "")
+            if words:
+                plain = self.x.STATES.get(raw, raw)
+                return f"{self.quote(words[raw == 'off'])} ({plain})"
         # Bei freien Texten und Auswahllisten ist jeder Wert vom Nutzer
         if domain not in (
             "input_select",
@@ -302,10 +311,17 @@ class Phrases:
             if len(value) > 12 or any(isinstance(x, (Mapping, list, tuple)) for x in value):
                 self.codes.append(_dump(value))
                 return self.t("template_gap")
-            return ", ".join(self.plain_value(x) for x in value)
+            return ", ".join(self.plain_value(x) for x in value) or self.t("nothing")
         if isinstance(value, Mapping):
             if len(value) == 1 and "__input__" in value:
                 return self.t("blueprint_input", x=self.tech(value["__input__"]))
+            flat = [(k, v) for k, v in value.items() if v not in (None, "", {}, [])]
+            if 0 < len(flat) <= 6 and not any(
+                isinstance(x, Mapping) or (isinstance(x, (list, tuple)) and len(x) > 6)
+                for _k, x in flat
+            ):
+                pairs = [f"{self._clean(k, MAX_NAME)}: {self.plain_value(v)}" for k, v in flat]
+                return f"({', '.join(pairs)})"
             self.codes.append(_dump(value))
             return self.t("template_gap")
         return self.tech(value)
@@ -360,7 +376,7 @@ class Phrases:
                     self.codes.append(_dump(text))
                 return None, 1
             sign, hours, minutes, seconds = match.groups()
-            total = int(hours) * 3600 + int(minutes) * 60 + int(seconds or 0)
+            total = int(hours) * 3600 + int(minutes) * 60 + float(seconds or 0)
             return self._seconds(total), -1 if sign == "-" else 1
         if isinstance(value, Mapping):
             given = {k: v for k, v in value.items() if v not in (None, "", 0, "0")}
@@ -418,10 +434,12 @@ class Phrases:
         parts = []
         for item in wanted:
             key = str(item)
-            number = self.triggers.get(key)
-            if number is None:
+            found = self.triggers.get(key)
+            if not found:
                 parts.append(self.quote(key))
-            elif key.isdigit():
+                continue
+            number = self.join([str(n) for n in found], "or")
+            if key.isdigit():
                 parts.append(self.t("trigger_no_only", n=number))
             else:
                 parts.append(self.t("trigger_no", x=self.quote(key), n=number))
@@ -437,6 +455,22 @@ _CONDITION_KEYS = {
     *("variables", "trigger_variables", "enabled", "alias", "note", "description"),
 }
 
+
+# Felder, die bei jedem Auslöser nichts am Sinn ändern
+_PLAIN_FIELDS = frozenset(
+    {"trigger", "platform", "id", "alias", "note", "enabled", "variables", "metadata"}
+    | {"options", "target"}
+)
+# Felder, die der Satz wiedergibt. Was darüber hinausgeht, darf nicht still fehlen.
+_TRIGGER_FIELDS = {
+    "event": {"event_type", "event_data", "context"},
+    "state": {"entity_id", "to", "from", "not_to", "not_from", "for", "attribute"},
+    "numeric_state": {"entity_id", "above", "below", "for", "attribute", "value_template"},
+    "tag": {"tag_id", "device_id"},
+    "mqtt": {"topic", "payload", "value_template", "encoding", "qos"},
+    "persistent_notification": {"update_type", "notification_id"},
+    "time": {"at", "weekday"},
+}
 
 # Längere Bedingungen stehen besser nur im Ablauf.
 MAX_CONDITION_TEXT = 260
@@ -770,11 +804,24 @@ class _Explainer(Phrases):
             values.append((acc, dat))
         return str(kind), values
 
-    def _range_clause(self, subject: str, above: Any, below: Any, crossing: bool) -> str:
+    def _unit(self, raw: Mapping[str, Any]) -> str:
+        """Gemeinsame Einheit der Entitäten; bei Attributen und Vorlagen ist sie unbekannt."""
+        if raw.get("attribute") or raw.get("value_template"):
+            return ""
+        units = {self._lookup(f"unit:{x}") or "" for x in _csv(raw.get("entity_id"))}
+        return units.pop() if len(units) == 1 else ""
+
+    def _range_clause(
+        self, subject: str, above: Any, below: Any, crossing: bool, unit: str = ""
+    ) -> str:
         """Zahlenvergleich als Ereignis („steigt“) oder als Zustand („liegt“)."""
         case = 0 if crossing else 1
         a = self._limit_value(above)[case] if above is not None else ""
         b = self._limit_value(below)[case] if below is not None else ""
+        if unit:
+            a, b = (
+                f"{x} {unit}" if _is_number(raw) and x else x for x, raw in ((a, above), (b, below))
+            )
         if above is not None and below is not None:
             return self.t("enters" if crossing else "between", s=subject, a=a, b=b)
         if above is not None:
@@ -812,7 +859,12 @@ class _Explainer(Phrases):
         handler = getattr(self, f"_trigger_{kind}", None) if kind.isidentifier() else None
         if handler is not None:
             clause, own_lead = handler(raw)
-            return clause if own_lead else self.t("when", x=clause)
+            text = clause if own_lead else self.t("when", x=clause)
+            known = _TRIGGER_FIELDS.get(kind)
+            if known is not None and set(raw) - known - _PLAIN_FIELDS:
+                self.codes.append(_dump(raw))
+                text = f"{text} ({self.t('more_limits')})"
+            return text
         return self._purpose_trigger(kind, raw)
 
     def _unknown_trigger(self, kind: str, raw: Mapping[str, Any]) -> str:
@@ -853,7 +905,12 @@ class _Explainer(Phrases):
         elif "to" in raw or "from" in raw or attribute:
             clause = self.t("changes", s=subject)
         else:
-            clause = self.t("changes_any", s=subject)
+            domains = {x.split(".")[0] for x in entities}
+            only = domains.pop() if len(domains) == 1 else ""
+            key = {"button": "pressed", "input_button": "pressed", "scene": "activated"}
+            clause = self.t(
+                key.get(only) or ("fired" if only == "event" else "changes_any"), s=subject
+            )
         return self._stay(clause, raw.get("for")), False
 
     def _trigger_numeric_state(self, raw: Mapping[str, Any]) -> tuple[str, bool]:
@@ -861,7 +918,7 @@ class _Explainer(Phrases):
         above, below = raw.get("above"), raw.get("below")
         if above is None and below is None:
             return self.t("changes", s=subject), False
-        clause = self._range_clause(subject, above, below, True)
+        clause = self._range_clause(subject, above, below, True, self._unit(raw))
         return self._stay(clause, raw.get("for")), False
 
     def _numeric_subject(self, raw: Mapping[str, Any], match_all: bool = False) -> str:
@@ -1033,7 +1090,10 @@ class _Explainer(Phrases):
             self.quote(self._lookup(f"tag.{tag}", f"tag:{tag}", str(tag)) or tag)
             for tag in _csv(raw.get("tag_id"))
         ]
-        return self.t("tag", x=self.join(names, "or") or "?"), False
+        text = self.t("tag", x=self.join(names, "or") or "?")
+        if devices := _csv(raw.get("device_id")):
+            text = self.t("tag_at", x=text, d=self.join([self.device(x) for x in devices], "or"))
+        return text, False
 
     def _trigger_conversation(self, raw: Mapping[str, Any]) -> tuple[str, bool]:
         sentences = [self.tech(x) for x in _as_list(raw.get("command"))]
@@ -1043,6 +1103,14 @@ class _Explainer(Phrases):
     def _trigger_event(self, raw: Mapping[str, Any]) -> tuple[str, bool]:
         names = [self.plain_value(x) for x in _as_list(raw.get("event_type"))]
         name = self.join(names, "or", 6) or "?"
+        users = _csv(_mapping(raw.get("context")).get("user_id"))
+        if users:
+            known = [self.quote(n) for x in users if (n := self._lookup(f"user:{x}"))]
+            if rest := len(users) - len(known):
+                known.append(self.t("user_one" if rest == 1 else "user_more", n=rest))
+            who = self.join(known, "or", 6)
+            clause = self._trigger_event({k: v for k, v in raw.items() if k != "context"})[0]
+            return self.t("event_by", x=clause, u=who), False
         if data := _mapping(raw.get("event_data")):
             details = self._pairs(data)
             return self.t("event_with", x=name, d=details), False
@@ -1055,7 +1123,10 @@ class _Explainer(Phrases):
             key = "notification_added"
         elif kinds == ["removed"]:
             key = "notification_removed"
-        return self.t(key), False
+        text = self.t(key)
+        if (wanted := raw.get("notification_id")) is not None:
+            text = f"{text} ({self.t('with_id', x=self.plain_value(wanted))})"
+        return text, False
 
     def _trigger_geo_location(self, raw: Mapping[str, Any]) -> tuple[str, bool]:
         key = "geo_leave" if raw.get("event") == "leave" else "geo_enter"
@@ -1490,6 +1561,10 @@ class _Explainer(Phrases):
             if negate and len(entities) < 2:
                 return self.none_of("attr_is", subject, shown, 6)
             clause = self.t("attr_is", s=subject, x=self.join(shown, "or", 6) or self.tech("?"))
+            if not self.is_zero(raw.get("for")):
+                duration, _ = self.period(raw["for"])
+                since = self.t("since", d=duration) if duration else self.t("template_duration")
+                clause = f"{clause} ({since})"
             return self.t("not_true", x=clause) if negate else clause
         first = entities[0] if entities else ""
         if (
@@ -1519,7 +1594,9 @@ class _Explainer(Phrases):
         if raw.get("above") is None and raw.get("below") is None:
             self.codes.append(_dump(raw))
             return self.t("unknown_condition", x=self.tech("numeric_state"))
-        return self._range_clause(subject, raw.get("above"), raw.get("below"), False)
+        return self._range_clause(
+            subject, raw.get("above"), raw.get("below"), False, self._unit(raw)
+        )
 
     def _condition_time(self, raw: Mapping[str, Any]) -> str:
         after, before = raw.get("after"), raw.get("before")
@@ -1716,15 +1793,33 @@ class _Explainer(Phrases):
         if self.short:
             names = [self.tech(key) for key in variables]
             return self.t("sets_variables", x=self.join(names, "and", 2))
+        return self._assignments(variables, "sets_variables")
+
+    def _assignments(self, variables: Mapping[str, Any], lead: str) -> str:
         parts = []
-        for key, value in list(variables.items())[:20]:
+        in_code = []
+        for key, value in variables.items():
             before = len(self.codes)
+            if is_template(value) and self.reader.is_yes_no(value):
+                self.reader.partial = False
+                clause = self.reader.condition(value)
+                if clause and not self.reader.partial:
+                    name = self._clean(key, MAX_NAME)
+                    parts.append(self.t("assign_if", k=name, x=clause))
+                    continue
             text = self.plain_value(value)
             if len(self.codes) > before:
-                parts.append(self.t("assign_from_template", k=self._clean(key, MAX_NAME)))
+                in_code.append(self._clean(key, MAX_NAME))
             else:
                 parts.append(self.t("variable", k=self._clean(key, MAX_NAME), v=text))
-        return self.t("sets_variables", x="; ".join(parts) or self.t("nothing"))
+        if (more := len(parts) - 20) > 0:
+            parts = [*parts[:20], self.t("more", n=more)]
+        if len(in_code) > 3:
+            named = self.join(in_code, "and", 2)
+            parts.append(self.t("assign_many", k=named))
+        else:
+            parts += [self.t("assign_from_template", k=k) for k in in_code]
+        return self.t(lead, x="; ".join(parts) or self.t("nothing"))
 
     def _event(self, raw: Mapping[str, Any]) -> str:
         name = self.plain_value(raw["event"])
@@ -1804,6 +1899,7 @@ class _Explainer(Phrases):
             where = where or self.t("from_template")
             return self.t("assigns", t=shown, x=self._plain_place(kind, place) or where)
         domain, _, method = name.partition(".")
+        first_message = data.get("message")
         phrases = self.x.SERVICES.get(name) or self.x.SERVICES.get(f"{domain}.*")
         if domain == "script" and phrases is None:
             text = self._script_call(name, data)
@@ -1823,6 +1919,22 @@ class _Explainer(Phrases):
                 )
         else:
             text = self._fill_service(phrases, domain, method, target, data)
+        if (
+            domain == "notify"
+            and method != "send_message"
+            and first_message == "clear_notification"
+        ):
+            where = self.tech(method) if method != "notify" else ""
+            text = self.t("clears_notification_on" if where else "clears_notification", x=where)
+            data.pop("message", None)
+        elif (
+            domain == "notify"
+            and method not in ("send_message", "persistent_notification")
+            and not first_message
+            and not any(is_template(raw.get(k)) for k in ("data", "service_data"))
+        ):
+            self.rejected = True
+            text = f"{text} ({self.t('no_message')})"
         text = self._with_details(text, data)
         if raw.get("response_variable") and not self.short:
             text = self.t("result_as", x=text, v=self.tech(raw["response_variable"]))
@@ -2011,6 +2123,7 @@ class _Explainer(Phrases):
         kind: str | None = None,
     ) -> None:
         """Einen Schritt anhängen. Fehler beim Übersetzen werden zu Code."""
+        self.rejected = False
         if len(self.steps) >= MAX_STEPS:
             self.skipped += 1
             raise _Limit
@@ -2043,6 +2156,8 @@ class _Explainer(Phrases):
                 "kind": kind or self._kind(phase, data),
             }
         )
+        if self.rejected:
+            self.steps[-1]["rejected"] = True
         if self.steps[-1]["kind"] == "message":
             # Kurzer Name fürs Schaubild
             inner = _mapping(data.get("data"))
@@ -2487,8 +2602,8 @@ class _Explainer(Phrases):
                 if part.kind == "do" and not budget.fillers and self._is_filler(part.raw):
                     continue
                 if budget.left <= 0 and not self._is_critical(part.raw):
-                    budget.rest += 1
-                    budget.unsure |= not sure
+                    if not depth:
+                        budget.rest += 1
                     cut = True
                     continue
                 text = self.action(part.raw)
@@ -2498,8 +2613,9 @@ class _Explainer(Phrases):
                 continue
             if (budget.left <= 0 and not self._has_critical(part)) or depth > MAX_DEPTH:
                 if part.size:
-                    budget.rest += part.size
-                    budget.unsure |= part.kind == "cases" or not sure
+                    if not depth:
+                        budget.rest += part.size
+                        budget.unsure |= part.kind == "cases"
                     cut = True
                 continue
             out += self._tell_group(part, budget, depth, sure)
@@ -2679,10 +2795,11 @@ class _Explainer(Phrases):
 
     def _index_triggers(self, triggers: list[Any]) -> None:
         for index, raw in enumerate(triggers):
-            self.triggers.setdefault(str(index), index + 1)
+            if self.useful and not self.useful[index]:
+                continue
             identifier = _mapping(raw).get("id")
-            if identifier is not None:
-                self.triggers[str(identifier)] = index + 1
+            key = str(index if identifier is None else identifier)
+            self.triggers.setdefault(key, []).append(index + 1)
 
     @staticmethod
     def _first(config: Mapping[str, Any], *keys: str) -> Any:
@@ -2693,12 +2810,13 @@ class _Explainer(Phrases):
         triggers = self._flat_triggers(self._first(config, "triggers", "trigger"))
         conditions = _as_list(self._first(config, "conditions", "condition"))
         actions = self._first(config, "actions", "action", "sequence")
-        self._index_triggers(triggers)
         self.useful = self._find_live(triggers, conditions)
+        self._index_triggers(triggers)
         dead = self._is_dead([*conditions, *_as_list(actions)])
         actions = self._fill_in(actions)
         has_logic = bool(triggers or _as_list(actions))
         blueprint = self._blueprint(config, has_logic)
+        self._start_values(config, actions, "sets_at_start")
         self.trigger_steps(triggers)
         self.condition_steps(conditions, "condition", "", 0, "only_if")
         self.action_steps(actions, "", 0)
@@ -2720,10 +2838,58 @@ class _Explainer(Phrases):
             ]
             shown = self.join(names, "and", 8)
             self.add("action", "0", 0, lambda: self.t("script_fields", x=shown), {})
+            for key, value in fields.items():
+                if text := self._field_help(str(key), _mapping(value)):
+                    self.add("action", "0", 0, lambda text=text: text, {})
+        self._start_values(config, sequence, "sets_at_start_script")
         self.action_steps(sequence, "", 0)
         if blueprint and not has_logic:
             return blueprint
         return self._dead_text(dead, self.flow_summary([], [], sequence, True))
+
+    def _field_help(self, key: str, field: Mapping[str, Any]) -> str:
+        """Was eine Angabe bedeutet: Beschreibung, Auswahl, Bereich, Vorgabe."""
+        parts = []
+        if isinstance(about := field.get("description"), str) and about.strip():
+            parts.append(" ".join(about.split())[:240].rstrip("."))
+        selector = _mapping(field.get("selector"))
+        if options := _as_list(_mapping(selector.get("select")).get("options")):
+            words = [
+                str(_mapping(x).get("value", x) if isinstance(x, Mapping) else x) for x in options
+            ]
+            parts.append(self.t("field_options", x=self.join(words, "or", 12)))
+        number = _mapping(selector.get("number"))
+        if _is_number(number.get("min")) and _is_number(number.get("max")):
+            low, high = self.number(number["min"]), self.number(number["max"])
+            parts.append(self.t("field_range", a=low, b=high))
+        if field.get("default") not in (None, ""):
+            parts.append(self.t("field_default", x=self.plain_value(field["default"])))
+        if not parts:
+            return ""
+        name = self.quote(field.get("name") or key)
+        must = f" ({self.t('field_required')})" if field.get("required") else ""
+        return f"{name}{must}: {'; '.join(parts)}."
+
+    def _start_values(self, config: Mapping[str, Any], steps: Any, lead: str) -> None:
+        """Werte, die vor dem ersten Schritt feststehen, soweit der Ablauf sie nennt."""
+        own = _mapping(config.get("trigger_variables")) | _mapping(config.get("variables"))
+        body = _dump(steps) + _dump(config.get("conditions") or config.get("condition") or [])
+        # Bei einem Blueprint sind es oft hundert, dort zählt nur, was noch zu rechnen ist.
+        many = len(own) > 12
+        names = {
+            str(k): re.compile(rf"(?<![\w.]){re.escape(str(k))}(?!\w)")
+            for k in own
+            if not (many and k in self.constants)
+        }
+        wanted: set[str] = set()
+        while found := {
+            k for k, pattern in names.items() if k not in wanted and pattern.search(body)
+        }:
+            wanted |= found  # Werte können auf andere Werte zurückgreifen.
+            body = _dump([v for k, v in own.items() if str(k) in found])
+        used = {k: v for k, v in own.items() if str(k) in wanted}
+        if used:
+            self.add("action", "0", 0, lambda: self._assignments(used, lead), {})
 
     def _is_dead(self, items: list[Any]) -> bool:
         """Verhindert eine feste Bedingung am Anfang alles, wird der Ablauf ganz gezeigt."""
@@ -2758,6 +2924,7 @@ class _Explainer(Phrases):
         label = self.quote(self._lookup(f"blueprint:{path}") or name.replace("_", " "))
         key = "blueprint_step_known" if has_logic else "blueprint_step"
         self.add("action", "0", 0, lambda: self.t(key, b=label), {})
+        named = set(self.named_ids)
         inputs = dict(_mapping(use.get("input")))
         for section in [k for k, v in inputs.items() if self._is_section(v)]:
             inputs.update(inputs.pop(section))
@@ -2776,6 +2943,7 @@ class _Explainer(Phrases):
             )
             shown += [self.entity(x) for x in self._entities(value) if x in self.names]
         shown = list(dict.fromkeys(shown))
+        self.named_ids = named  # Eine eingetragene Einstellung ist noch keine Wirkung.
         if shown:
             return self.t("sum_blueprint", b=label, x=self.join(shown, "and", 3))
         return self.t("sum_blueprint_plain", b=label)
@@ -2923,9 +3091,21 @@ class _Explainer(Phrases):
             key = {"count": "h_history_count", "ratio": "h_history_ratio"}.get(
                 str(config.get("type")), "h_history_time"
             )
-            return self.t(key, s=subject, x=self.join(states, "or"))
+            text = self.t(key, s=subject, x=self.join(states, "or"))
+            start = "".join(str(config.get("start") or "").split())
+            if re.search(r"today_at\(\)|today_at\(['\"]0?0:00|replace\(hour=0", start):
+                text = f"{text} {self.t('h_since_midnight')}"
+            return text
+        if kind == "integration" and members and config.get("method") == "trapezoidal":
+            if not config.get("max_sub_interval"):
+                return f"{self.t('h_integration', s=subject)} {self.t('h_trapezoid')}"
+        if kind == "group" and members and entity.startswith("binary_sensor."):
+            key = "h_group_all" if config.get("all") else "h_group_any"
+            return self.t(key, s=subject)
         if kind == "statistics" and members:
             duration, _ = self.period(config.get("max_age"))
+            if duration and config.get("state_characteristic") == "change":
+                return self.t("h_statistics_change", s=subject, d=duration)
             if duration:
                 return self.t("h_statistics_age", s=subject, d=duration)
         if kind == "input_number":
@@ -2953,7 +3133,7 @@ class _Explainer(Phrases):
         elif kind == "group" and members:
             return self.t("h_group_members", x=members)
         elif kind == "template":
-            return self._template_helper(config)
+            return self._template_helper(config, entity)
         elif kind == "threshold":
             low, high = config.get("lower"), config.get("upper")
             if low is not None and high is not None:
@@ -3043,7 +3223,7 @@ class _Explainer(Phrases):
         shown = "; ".join(parts[:8])
         return f"{text}: {shown}." if shown else f"{text}."
 
-    def _template_helper(self, config: Mapping[str, Any]) -> str:
+    def _template_helper(self, config: Mapping[str, Any], entity: str = "") -> str:
         """Woraus sich der Wert ergibt und was beim Bedienen geschieht."""
         told = []
         for key, value in config.items():
@@ -3062,12 +3242,15 @@ class _Explainer(Phrases):
         state = self._first(config, "state", "value_template", "state_template")
         if told and not isinstance(state, str):
             return " ".join(told)
-        return " ".join([self._template_state(config), *told])
+        return " ".join([self._template_state(config, entity), *told])
 
-    def _template_state(self, config: Mapping[str, Any]) -> str:
+    def _template_state(self, config: Mapping[str, Any], entity: str = "") -> str:
         template = self._first(config, "state", "value_template", "state_template")
         if isinstance(template, str):
-            clause = self.reader.condition(template)
+            yes_no = entity.split(".")[0] in ("binary_sensor", "switch", "light", "fan")
+            clause = None
+            if yes_no or self.reader.is_yes_no(template):
+                clause = self.reader.condition(template)
             if clause:
                 return self.t("h_template_known", x=self.t("checks", x=clause))
             value = self.reader.value(template)
@@ -3083,6 +3266,7 @@ def explain_object(obj: dict, names: dict[str, str], language: str) -> dict:
     """Zusammenfassung und Schritte eines Objekts. Wirft nie."""
     explainer = _Explainer(names, language)
     summary = ""
+    cut = False
     try:
         obj = _mapping(obj)  # type: ignore[assignment]
         kind = str(obj.get("kind") or "")
@@ -3117,6 +3301,7 @@ def explain_object(obj: dict, names: dict[str, str], language: str) -> dict:
             )
             explainer.steps.insert(0, _note_step(explainer, hint) | {"no": "0", "kind": "hint"})
     except _Limit:
+        cut = True
         summary = summary or _summary_only(explainer, obj)
         explainer.steps.append(_note_step(explainer, explainer.t("truncated", n="…")))
     except Exception:  # noqa: BLE001 - Schnittstelle: wirft nie
@@ -3124,6 +3309,9 @@ def explain_object(obj: dict, names: dict[str, str], language: str) -> dict:
     return {
         "summary": " ".join(str(summary).split()),
         "steps": explainer.steps,
+        # Gekürzte Abläufe sagen nichts darüber, was fehlt.
+        "never": 0 if cut else explainer.never,
+        "named": sorted(explainer.named_ids),
         "mode_text": _mode_of(obj, language),
     }
 

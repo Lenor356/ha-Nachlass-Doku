@@ -78,6 +78,7 @@ export function steps(app, list, paper) {
 export function around(app, o, edges, turned, list = []) {
   const seen = new Map();
   for (const e of edges) {
+    if (e.idle) continue;
     const id = e.from === o.id ? e.to : e.from, turn = turned.includes(e.type);
     const from = turn ? e.to : e.from, soft = ["checks", "reads", "shows", "contains"].includes(e.type);
     const key = `${id}\n${from === o.id}`;
@@ -303,7 +304,7 @@ export function object(app, o) {
   const fill = (f) => {
     const links = (list) => {
       const by = new Map(list.map(([dir, e]) => { const id = dir === "out" ? e.to : e.from; return [`${id}\n${dir}${e.type}`, [dir, id, e]]; }));
-      return chunked(app, [...by.values()], ([dir, id, e]) => h("li", {}, h("span", { class: "etype" }, t(`${dir}.${e.type}`)), ref(app, id), h("small", {}, t(`k.${kindOf(app, id)}`), e.certainty === "dynamic" && `, ${t("e.dynamic")}`, e.disabled && `, ${t("step.off")}`)), { size: 20, tag: "ul", cls: "links" });
+      return chunked(app, [...by.values()], ([dir, id, e]) => h("li", {}, h("span", { class: "etype" }, t(`${dir}.${e.type}`)), ref(app, id), h("small", {}, t(`k.${kindOf(app, id)}`), e.certainty === "dynamic" && `, ${t("e.dynamic")}`, e.disabled && `, ${t("step.off")}`, e.idle && `, ${t("e.idle")}`)), { size: 20, tag: "ul", cls: "links" });
     };
     const READS = ["triggers", "checks", "reads", "shows"];
     const into = f.edges_in || [], out = f.edges_out || [];

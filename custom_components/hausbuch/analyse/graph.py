@@ -47,7 +47,7 @@ def flow(
     pairs: Counter[tuple[str, str, str]] = Counter()
     for member in inside:
         for edge in graph.out.get(member, ()):
-            if edge.get("disabled") or edge["type"] == "shows":
+            if edge.get("disabled") or edge.get("idle") or edge["type"] == "shows":
                 continue
             if edge["type"] in INCOMING_TYPES:
                 pairs[(edge["to"], edge["from"], edge["type"])] += 1

@@ -140,6 +140,12 @@ const noChanges = (app) => { const first = app.book.meta.first_run ?? !app.book.
 const rankSev = (f) => ({ warning: 0, hint: 1 })[f.severity] ?? 2;
 
 // ---- Räume
+/** „3 × Licht, 2 × Abdeckung, 9 weitere“: KNX und andere hängen alles an ein einziges Gerät. */
+function things(app, a) {
+  const all = Object.entries(a.entities || {}), first = all.filter(([d]) => !["sensor", "binary_sensor", "number", "select", "button"].includes(d)).slice(0, 4);
+  const rest = all.reduce((n, [, c]) => n + c, 0) - first.reduce((n, [, c]) => n + c, 0);
+  return [...first.map(([d, n]) => `${n} × ${app.hass.localize?.(`component.${d}.entity_component._.name`) || d}`), rest > 0 && app.t(first.length ? "r.rest" : "r.values", { n: rest })].filter(Boolean).join(", ");
+}
 function rooms(app, id) {
   const { t, book } = app;
   if (!book.areas.length) return h("div", {}, head(t("nav.rooms")), h("p", { class: "none" }, t("r.none")));
@@ -150,7 +156,7 @@ function rooms(app, id) {
     const also = (a.also || []).filter((x) => LOGIC.has(kindOf(app, x.id)));
     const topics = book.chapters.filter((c) => c.areas.includes(a.id));
     const d = h("details", { class: "room", open: a.id === id || app.ui.open.has(`r:${a.id}`), ontoggle: (e) => { app.ui.open[e.target.open ? "add" : "delete"](`r:${a.id}`); if (e.target.open && !body.childNodes.length) fill(); } },
-      h("summary", {}, h("span", { class: "ricon" }, mdi(a.icon) || icon("screen")), h("span", { class: "rname" }, h("b", {}, a.name), h("small", {}, [t("r.logic", { n: logic.length }), also.length > 0 && t("r.also_n", { n: also.length }), t("r.devices", { n: a.devices || 0 })].filter(Boolean).join(", "))), icon("down", "chev")));
+      h("summary", {}, h("span", { class: "ricon" }, mdi(a.icon) || icon("screen")), h("span", { class: "rname" }, h("b", {}, a.name), h("small", {}, [t("r.logic", { n: logic.length }), also.length > 0 && t("r.also_n", { n: also.length }), (a.devices > 0 || !a.entities) && t("r.devices", { n: a.devices || 0 }), things(app, a)].filter(Boolean).join(", "))), icon("down", "chev")));
     const body = h("div", { class: "rbody" });
     const fill = () => body.append(topics.length ? h("p", { class: "chips" }, topics.map((c) => app.link(chPath(c.id), { class: `chip c-${colorOf(c.color)}` }, c.title))) : "",
       logic.length && also.length ? h("h3", {}, t("r.own")) : "",

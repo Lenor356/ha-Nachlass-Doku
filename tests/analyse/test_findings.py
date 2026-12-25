@@ -151,3 +151,56 @@ def test_derived_targets_are_not_reported_as_disabled() -> None:
         disabled_entities={"light.aus"},
     )
     assert "disabled_target" not in found
+
+
+def test_right_after_the_start_nothing_is_called_missing() -> None:
+    items = objects("automation.a", "sensor.s")
+    options = {
+        "edges": [edge("automation.a", "sensor.s", "reads")],
+        "states": {"sensor.s": SimpleNamespace(state="unavailable", attributes={})},
+        "unavailable_since": {"sensor.s": (NOW - timedelta(minutes=2)).isoformat()},
+    }
+    assert "unavailable" not in build(items, uptime=60.0, **options)
+    assert "unavailable" in build(items, uptime=3600.0, **options)
+
+
+def test_stopped_integration_is_one_finding() -> None:
+    sensors = [f"sensor.s{n}" for n in range(4)]
+    items = objects("automation.a", *sensors)
+    items["integration:cam"] = obj("integration:cam", "Kamera")
+    state = SimpleNamespace(state="unavailable", attributes={"restored": True})
+    found = build(
+        items,
+        edges=[edge("automation.a", s, "reads") for s in sensors],
+        states=dict.fromkeys(sensors, state),
+        origin_of=dict.fromkeys(sensors, ("cam", False)),
+    )
+    assert "unavailable" not in found
+    assert "Kamera" in found["source_down"]["title"]
+    assert "4" in found["source_down"]["title"]
+
+
+def test_entry_that_never_runs() -> None:
+    items = objects("automation.a", "script.b")
+    items["automation.a"]["blueprint_inputs"] = {"extra": [{"action": "script.b"}]}
+    idle = edge("automation.a", "script.b", "calls") | {"idle": True}
+    items["automation.a"]["edges_out"] = [idle]
+    assert "idle_input" in build(items, edges=[idle])
+    items["automation.a"]["blueprint_inputs"] = {"extra": "script.bad"}
+    assert "idle_input" not in build(items, edges=[idle])
+
+
+def test_button_without_effect() -> None:
+    items = objects("input_button.x", "automation.a", "dashboard:d")
+    shows = edge("dashboard:d", "input_button.x", "shows")
+    assert "no_effect" in build(items, edges=[shows])
+    used = edge("automation.a", "input_button.x", "triggers")
+    assert "no_effect" not in build(items, edges=[shows, used])
+
+
+def test_unknown_modbus_connection() -> None:
+    items = objects("script.b")
+    call = {"sequence": [{"action": "modbus.write_register", "data": {"hub": "alt"}}]}
+    assert "unknown_hub" in build(items, configs={"script.b": call}, hubs={"neu"})
+    assert "unknown_hub" not in build(items, configs={"script.b": call}, hubs={"alt"})
+    assert "unknown_hub" not in build(items, configs={"script.b": call}, hubs=None)

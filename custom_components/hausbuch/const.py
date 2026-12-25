@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Final
 
 DOMAIN: Final = "hausbuch"
@@ -48,6 +49,14 @@ STORAGE_HELPERS: Final = HELPER_DOMAINS - {"group"}
 
 # Ab dieser Dauer lohnt der Hinweis, dass ein Neustart die Wartezeit verwirft.
 LONG_WAIT_SECONDS: Final = 15 * 60
+
+_LOADED = time.monotonic()
+
+
+def uptime() -> float:
+    """Sekunden, seit Home Assistant das Hausbuch geladen hat, also etwa seit dem Start."""
+    return time.monotonic() - _LOADED
+
 
 # Steht überall, wo ein Geheimnis stand.
 REDACTED = "•••••"

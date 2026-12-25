@@ -11,13 +11,13 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_FINAL_WRITE
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.event import async_track_time_change
+from homeassistant.helpers.event import async_call_later, async_track_time_change
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 
 from . import panel, websocket
-from .const import DOMAIN
+from .const import DOMAIN, uptime
 from .runner import Runner
 from .store import HausbuchStore
 
@@ -31,6 +31,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     websocket.async_register(hass)
     await panel.async_register_files(hass)
     return True
+
+
+# So viele Sekunden nach dem Start gelten die Werte der Anlage als vollständig.
+_SETTLE = 900
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: HausbuchConfigEntry) -> bool:
@@ -61,11 +65,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: HausbuchConfigEntry) -> 
     @callback
     def started(_hass: HomeAssistant) -> None:
         # Erster Lauf, oder der Monatslauf fiel aus, weil HA zu der Zeit nicht lief.
-        if runner.is_overdue(dt_util.now()):
+        if runner.data is None:
             runner.start()
-        elif runner.speaks_other_language() or runner.from_other_version():
-            # Nach einem Update gleich neu lesen, sonst stünden alte Fehler bis zum Monatslauf da.
-            runner.start(ai=False)
+            return
+
+        @callback
+        def later(_now: datetime | None = None) -> None:
+            if runner.is_overdue(dt_util.now()):
+                runner.start()
+            elif runner.speaks_other_language() or runner.from_other_version():
+                # Nach einem Update neu lesen, sonst stünden alte Fehler bis zum Monatslauf da.
+                runner.start(ai=False)
+
+        # Direkt nach dem Start fehlen viele Werte noch, das gäbe lauter falsche Befunde.
+        if (wait := _SETTLE - uptime()) > 0:
+            entry.async_on_unload(async_call_later(hass, wait, later))
+        else:
+            later()
 
     entry.async_on_unload(async_at_started(hass, started))
     return True

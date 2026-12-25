@@ -569,7 +569,9 @@ def complete(
         reach = {
             area
             for e in graph.out.get(member, ())
-            if e["type"] in ("controls", "triggers") and (area := area_of.get(e["to"]))
+            if e["type"] in ("controls", "triggers")
+            and not e.get("idle")
+            and (area := area_of.get(e["to"]))
         }
         if own := area_of.get(member):
             areas[own] += 1
@@ -607,6 +609,10 @@ def _limits(
             _, art, value = edge["to"].split(":", 2)
             if art in ("notify", "tag", "intent") or (art == "event" and _OWN_EVENTS.match(value)):
                 continue
+            if art == "event":
+                kinds = {e["type"] for e in graph.into.get(edge["to"], ())}
+                if kinds & {"calls", "controls"} and kinds & {"triggers", "checks"}:
+                    continue  # Sender und Empfänger stehen beide im Buch.
             found[t(language, f"limit.{art}", value=value)] = None
         name = objects[member]["name"] if member in objects else member
         for pattern in dynamic.get(member, ())[:1]:
@@ -621,6 +627,21 @@ def _limits(
     if len(texts) > 12:
         result.append(t(language, "more", count=len(texts) - 12))
     return result
+
+
+# Ereignisse, die von Tasten, Fernbedienungen und Tags kommen
+_BUTTON_EVENTS = re.compile(
+    r"(?:tag_scanned|ios\.action_fired|mobile_app_notification_action|\w*_event)$"
+)
+
+
+def _needs_input(obj: Mapping[str, Any]) -> bool:
+    """Ein Skript mit Pflichtangaben lässt sich nicht einfach von Hand starten."""
+    config = obj.get("config")
+    fields = config.get("fields") if isinstance(config, Mapping) else None
+    return isinstance(fields, Mapping) and any(
+        isinstance(f, Mapping) and f.get("required") for f in fields.values()
+    )
 
 
 def operation(
@@ -682,6 +703,12 @@ def operation(
             continue
         if kind == "script" and member_set & set(graph.users(member)):
             continue  # wird hier schon von etwas anderem gestartet
+        if kind == "script" and _needs_input(objects[member]):
+            continue
+        if kind != "script" and any(
+            e["type"] == "controls" and e["from"] in objects for e in graph.into.get(member, ())
+        ):
+            continue  # Ein Merker, den ein Ablauf selbst beschreibt.
         by_hand.append(
             {
                 "object": member,
@@ -690,7 +717,7 @@ def operation(
                 "link": objects[member]["link"],
             }
         )
-    result += by_hand[:_MAX_OPERATION]
+    result += by_hand[: _MAX_OPERATION // 2]
     automatic: list[str] = []
     for member in members:
         obj = objects[member]
@@ -718,6 +745,9 @@ def operation(
                 manual = True
                 name = objects[target]["name"] if target in objects else target
                 text = t(language, "op.button", name=name, object=obj["name"])
+            elif target.startswith("ext:event:") and _BUTTON_EVENTS.match(target[10:]):
+                manual = True
+                text = t(language, "op.event", name=target[10:], object=obj["name"])
             else:
                 continue
             entry = {"object": member, "kind": "button", "text": text, "link": obj["link"]}

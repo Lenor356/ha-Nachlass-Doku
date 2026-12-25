@@ -50,6 +50,7 @@ _BOOLEAN_DOMAINS = frozenset(
         "switch",
     }
 )
+_MOMENTS = frozenset({"input_datetime", "sensor", "datetime", "input_button", "button", "event"})
 _TEMPLATE_MARK = re.compile(r"\{\{|\{%|\{#")
 
 
@@ -144,11 +145,14 @@ class TemplateReader:
                     if isinstance(fixed := self._fixed_text(part), str):
                         out.append(fixed)
                         continue
-                    out.append(self._p.t("template_in_text", x=self._describe(part, variables, 0)))
+                    shown = self._describe(part, variables, 0)
+                    if not shown.startswith("["):
+                        shown = self._p.t("template_in_text", x=shown)
+                    out.append(shown)
                 except Exception:  # noqa: BLE001 - unlesbare Vorlagen bleiben Code
                     out.append(gap)
                     complete = False
-        text = "".join(out)
+        text = "".join(out).replace("[[", "[").replace("]]", "]")
         # Mehrere Lücken hintereinander sagen nicht mehr als eine.
         return re.sub(rf"{re.escape(gap)}(?:\s*{re.escape(gap)})+", gap, text), complete
 
@@ -412,6 +416,13 @@ class TemplateReader:
             return None
         return value if isinstance(value, bool) else None
 
+    def is_yes_no(self, template: str) -> bool:
+        """Ob die Vorlage sicher „ja“ oder „nein“ liefert und keinen Wert."""
+        try:
+            return self._gives_bool(self._single(template)[0])
+        except Exception:  # noqa: BLE001
+            return False
+
     def _gives_bool(self, node: nodes.Node) -> bool:
         if isinstance(node, (nodes.And, nodes.Or)):
             return self._gives_bool(node.left) and self._gives_bool(node.right)
@@ -570,7 +581,7 @@ class TemplateReader:
         if self._path(node.node) == ["wait", "trigger"]:
             return p.t("wait_none" if missing else "wait_some")
         value = self._value(node.node, variables, depth + 1)
-        if value.kind != "var":
+        if value.kind not in ("var", "attr"):
             _fail()
         return p.t("var_missing" if missing else "var_given", s=value.nominative)
 
@@ -685,6 +696,8 @@ class TemplateReader:
         if len(node.ops) != 1:
             _fail()
         op = node.ops[0].op
+        if elapsed := self._elapsed(node.expr, op, node.ops[0].expr, negate, variables):
+            return elapsed
         if amount := self._amount(node.expr, variables, depth):
             limit = self._constant(node.ops[0].expr, variables)
             some = {("gt", 0): True, ("gteq", 1): True, ("ne", 0): True, ("eq", 0): False}.get(
@@ -782,6 +795,121 @@ class TemplateReader:
             "ne": "equals_not",
         }[op]
         return p.t(key, s=subject, a=nominative)
+
+    # -- Vergangene Zeit ----------------------------------------------------------------------
+
+    def _moment(self, node: nodes.Node, variables: dict[str, nodes.Node]) -> str | None:
+        """Zeitpunkt aus einer Entität oder ``now``; Umrechnungen ändern daran nichts."""
+        for _round in range(8):
+            if isinstance(node, nodes.Name) and node.name in variables:
+                node = variables[node.name]
+            elif self._is_now(node):
+                return "now"
+            elif (
+                isinstance(node, nodes.Call)
+                and isinstance(node.node, nodes.Name)
+                and node.node.name in ("as_timestamp", "as_datetime", "as_local", "float", "int")
+                and node.args
+            ):
+                node = node.args[0]
+            elif (
+                isinstance(node, nodes.Call)
+                and isinstance(node.node, nodes.Getattr)
+                and node.node.attr == "timestamp"
+            ):
+                node = node.node.node
+            elif (
+                isinstance(node, nodes.Filter)
+                and node.node is not None
+                and node.name
+                in ("as_timestamp", "as_datetime", "as_local", "float", "int", "default")
+            ):
+                node = node.node
+            else:
+                break
+        p = self._p
+        path = self._path(node)
+        if path == ["this", "attributes", "last_triggered"]:
+            return p.t("m_own_run")
+        try:
+            value = self._value(node, variables, 0)
+        except Unsupported:
+            return None
+        if value.kind == "state" and value.entity.split(".")[0] in _MOMENTS:
+            return p.t("m_entity", x=p.entity(value.entity))
+        if value.kind == "attr" and path is None and isinstance(node, nodes.Call):
+            attribute = self._constant(node.args[1], variables)
+            if attribute == "timestamp" and value.entity.startswith("input_datetime."):
+                return p.t("m_entity", x=p.entity(value.entity))
+            if attribute == "last_triggered":
+                return p.t("m_run", x=p.entity(value.entity))
+        return None
+
+    def _length(self, node: nodes.Node, variables: dict[str, nodes.Node]) -> str | None:
+        """Dauer in Worten: ``45 * 60``, ``timedelta(hours=4)`` oder ein Helfer in Sekunden."""
+        p = self._p
+        if (
+            isinstance(node, nodes.Call)
+            and isinstance(node.node, nodes.Name)
+            and node.node.name == "timedelta"
+            and not node.args
+        ):
+            try:
+                given = {k.key: self._number(k.value, variables) for k in node.kwargs}
+            except Unsupported:
+                return None
+            return p.period(given)[0]
+        try:
+            return p.period(self._number(node, variables))[0]
+        except Unsupported:
+            pass
+        try:
+            value = self._value(node, variables, 0)
+        except Unsupported:
+            return None
+        return p.t("m_seconds", x=value.short) if value.numeric and value.short else None
+
+    def _number(self, node: nodes.Node, variables: dict[str, nodes.Node]) -> float:
+        if isinstance(node, (nodes.Mul, nodes.Add, nodes.Sub, nodes.Div)):
+            a, b = (self._number(x, variables) for x in (node.left, node.right))
+            if isinstance(node, nodes.Div):
+                return a / b if b else _fail()
+            return {nodes.Mul: a * b, nodes.Add: a + b, nodes.Sub: a - b}[type(node)]
+        value = self._constant(node, variables)
+        return value if self._is_number(value) else _fail()
+
+    def _elapsed(
+        self,
+        left: nodes.Node,
+        op: str,
+        right: nodes.Node,
+        negate: bool,
+        variables: dict[str, nodes.Node],
+    ) -> str | None:
+        """``now() - X > Dauer`` und ``X < now() - Dauer``."""
+        if op not in ("gt", "gteq", "lt", "lteq"):
+            return None
+        if (
+            isinstance(left, nodes.Call)
+            and isinstance(left.node, nodes.Getattr)
+            and left.node.attr == "total_seconds"
+        ):
+            left = left.node.node
+        if not isinstance(left, nodes.Sub):
+            if not isinstance(right, nodes.Sub) or self._moment(right.left, variables) != "now":
+                return None
+            # X < now() - Dauer
+            start, length, op = left, right.right, _SWAP[op]
+        else:
+            if self._moment(left.left, variables) != "now":
+                return None
+            start, length = left.right, right
+        since, duration = self._moment(start, variables), self._length(length, variables)
+        if since in (None, "now") or duration is None:
+            return None
+        if negate:
+            op = _INVERT[op]
+        return self._p.t("m_more" if op in ("gt", "gteq") else "m_less", x=since, d=duration)
 
     def _matches(self, left: Value, wanted: list[str], negate: bool) -> str:
         p = self._p

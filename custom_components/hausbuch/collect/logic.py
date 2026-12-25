@@ -56,9 +56,26 @@ class DefinitionIndex:
         self.external: dict[str, Definition] = {}
         self.intents: dict[str, Definition] = {}
         self.leftovers: list[tuple[str, Any]] = []
+        self.unnamed: dict[tuple[str, str, str], list[Definition]] = {}
+        self.unclear: dict[str, list[Definition]] = {}
         for package, part in snap.yaml.parts:
             for key, value in part.items():
                 self._section(package, str(key).split(" ", 1)[0], value)
+        self._by_name()
+
+    def _by_name(self) -> None:
+        """Definitionen ohne ``unique_id``: Solche Entitäten stehen nie in der Registrierung."""
+        for (domain, platform, name), found in self.unnamed.items():
+            free = self.index.unregistered(domain, name)
+            free = [x for x in free if x not in self.entities]
+            if not free:  # KNX & Co. vergeben die Kennung selbst
+                named = self.index.resolve(domain, platform, None, name)
+                free = [named] if named and named not in self.entities else []
+            if len(found) == 1 and len(free) == 1:
+                self.entities[free[0]] = found[0]
+            elif len(found) > 1:
+                for entity_id in free:
+                    self.unclear[entity_id] = found
 
     def _position(self, node: Any) -> tuple[str | None, int | None]:
         return ha_internals.node_position(self.snap.config_dir, node)
@@ -105,7 +122,10 @@ class DefinitionIndex:
         else:
             found = False
             for entity_id, definition in self._entities(section, value):
-                self.entities.setdefault(entity_id, definition)
+                if isinstance(entity_id, tuple):
+                    self.unnamed.setdefault(entity_id, []).append(definition)
+                else:
+                    self.entities.setdefault(entity_id, definition)
                 found = True
             if not found or section not in ("template", "mqtt", "modbus", "knx"):
                 self.leftovers.append((f"{package}:{section}" if package else section, value))
@@ -155,7 +175,13 @@ class DefinitionIndex:
                 if unique is not None and prefix is not None:
                     unique = f"{prefix}-{unique}"
                 name = node.get("name")
-                entity_id = self.index.resolve(domain, platform, unique, name)
+                entity_id = (
+                    self.index.resolve(domain, platform, unique, name)
+                    if unique is not None
+                    else (domain, platform, name)
+                    if isinstance(name, str) and name and "{" not in name
+                    else None
+                )
                 if entity_id:
                     config = {**context, **node}
                     file, line = self._position(node)

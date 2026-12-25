@@ -13,7 +13,7 @@ def rooms(objects):
     area = lambda i: SimpleNamespace(id=i, name=i, floor_id=None, icon=None)
     stub = SimpleNamespace(
         snap=SimpleNamespace(devices=[], areas=[area("garten"), area("kino")]),
-        index=SimpleNamespace(floors={}),
+        index=SimpleNamespace(floors={}, states={}, entries={}, area_of=lambda _x: None),
         context=None,
     )
     things = {

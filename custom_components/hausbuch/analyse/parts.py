@@ -581,7 +581,16 @@ class PartBuilder:
             used.update(dict.fromkeys(self._used_by(other.split(":", 1)[1])))
         about = self._clean(" ".join(str(app.get("description") or "").split())).rstrip(". ")
         sentences = [t(lang, "part.vendor", text=about)] if about else []
-        sentences.append(t(lang, "part.app.on" if running else "part.app.off"))
+        sentences.append(
+            t(
+                lang,
+                "part.app.on"
+                if running
+                else "part.app.error"
+                if state == "error"
+                else "part.app.off",
+            )
+        )
         if boot in ("auto", "manual"):
             sentences.append(t(lang, f"part.app.boot_{boot}"))
         if app.get("ingress_panel") or app.get("ingress"):
@@ -598,7 +607,7 @@ class PartBuilder:
             "link": f"/config/app/{quote(slug, safe='')}/info",
             "about": {
                 "slug": slug,
-                "state": "loaded" if running else "stopped",
+                "state": "loaded" if running else "error" if state == "error" else "stopped",
                 "version": version,
                 "docs": app.get("url"),
                 "settings": settings[:_MAX_SETTINGS],

@@ -186,6 +186,7 @@ class Index:
 
     def __init__(self, snap: Snapshot) -> None:
         """Alle Tabellen einmal aufbauen."""
+        self._loose: dict[str, list[str]] | None = None
         self.snap = snap
         self.states: dict[str, Any] = {s.entity_id: s for s in snap.states}
         self.entries: dict[str, Any] = {e.entity_id: e for e in snap.entities}
@@ -294,6 +295,16 @@ class Index:
             for assistant in ("conversation", "cloud.alexa", "cloud.google_assistant")
         )
 
+    def unregistered(self, domain: str, name: str) -> list[str]:
+        """Entitäten ohne Eintrag in der Registrierung, die aus diesem Namen entstanden sind."""
+        if self._loose is None:
+            self._loose = {}
+            for entity_id in self.states:
+                if entity_id not in self.entries:
+                    for key in {entity_id, re.sub(r"_\d+$", "", entity_id)}:
+                        self._loose.setdefault(key, []).append(entity_id)
+        return sorted(self._loose.get(f"{domain}.{slug(name)}", ()), key=lambda x: (len(x), x))
+
     def resolve(self, domain: str, platform: str, unique_id: Any, name: Any) -> str | None:
         """In YAML angelegte Entität ihrer Entitäts-ID zuordnen."""
         if unique_id is not None:
@@ -316,6 +327,12 @@ class Index:
             result[registry_id] = result[entity_id]
         for device_id in self.devices:
             result[device_id] = result[f"device:{device_id}"] = self.device_name(device_id)
+        for entity_id, state in self.states.items():
+            for key, attribute in (("unit", "unit_of_measurement"), ("class", "device_class")):
+                if isinstance(value := state.attributes.get(attribute), str) and value:
+                    result[f"{key}:{entity_id}"] = value
+            if entity_id.startswith("person.") and (user := state.attributes.get("user_id")):
+                result[f"user:{user}"] = result.get(entity_id, entity_id)
         for area in self.snap.areas:
             result[f"area:{area.id}"] = area.name
             result.setdefault(area.id, area.name)
