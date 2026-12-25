@@ -404,6 +404,8 @@ TEXT = {
     "var_off_given": "{s} vorhanden ist und nicht zutrifft",
     "m_update": "der letzten Änderung von {x}",
     "or_no_value": "{x} (oder kein Wert da ist)",
+    "has_number": "{s} einen Zahlenwert hat",
+    "no_number": "{s} keinen Zahlenwert hat",
     "template_gap": "[…]",
     "template_in_text": "[{x}]",
     "nothing_configured": "keine Bedingung hinterlegt ist",

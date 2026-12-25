@@ -100,6 +100,7 @@ class TemplateReader:
         """Merkt sich, wer Namen und Sätze liefert."""
         self._local: dict[str, tuple[bool, Any]] = {}
         self._only_choice = False
+        self._guarded: set[str] = set()  # Entitäten, deren Wert nebenan schon geprüft wird
         # Ein Teil der letzten Bedingung ließ sich nicht übersetzen
         self.partial = False
         self._p = phrases
@@ -621,6 +622,9 @@ class TemplateReader:
             every = self._flatten(node, type(node))
             open_parts = [x for x in every if self._verdict(x, 0) is not neutral]
             unread = False
+            before = self._guarded
+            if both:
+                self._guarded = before | {x for part in every if (x := self._guard(part))}
             for part in open_parts or every:
                 try:
                     clause = self._cond(part, negate, variables, depth + 1)
@@ -631,6 +635,7 @@ class TemplateReader:
                 while isinstance(inner, nodes.Not):
                     inner = inner.node
                 parts.append(f"({clause})" if isinstance(inner, (nodes.And, nodes.Or)) else clause)
+            self._guarded = before
             if unread:
                 if not parts:
                     _fail()
@@ -678,6 +683,17 @@ class TemplateReader:
                 return bool(self._constant(node.args[0], variables))
             node = node.node
         return False
+
+    def _guard(self, node: nodes.Node) -> str:
+        """Entität, für die ``is_number(…)`` oder ``has_value(…)`` einen Wert verlangt."""
+        if not (isinstance(node, nodes.Call) and isinstance(node.node, nodes.Name) and node.args):
+            return ""
+        with contextlib.suppress(Unsupported):
+            if node.node.name == "has_value":
+                return str(self._constant(node.args[0], {}))
+            if node.node.name == "is_number":
+                return self._value(node.args[0], {}, 0).entity
+        return ""
 
     def _test(
         self, node: nodes.Test, negate: bool, variables: dict[str, nodes.Node], depth: int
@@ -780,6 +796,11 @@ class TemplateReader:
     ) -> str:
         p = self._p
         if node.kwargs or node.dyn_args or node.dyn_kwargs:
+            _fail()
+        if name == "is_number" and len(node.args) == 1:
+            value = self._value(node.args[0], variables, depth + 1)
+            if value.kind == "state" and not value.numeric:
+                return p.t("no_number" if negate else "has_number", s=p.entity(value.entity))
             _fail()
         args = [self._constant(arg, variables) for arg in node.args]
         if name == "is_state" and len(args) == 2:
@@ -926,7 +947,11 @@ class TemplateReader:
         if right.kind == "const":
             if not self._is_number(right.constant):
                 _fail()
-            if left.kind in ("state", "attr") and self._is_number(left.spare):
+            if (
+                left.kind in ("state", "attr")
+                and self._is_number(left.spare)
+                and left.entity not in self._guarded
+            ):
                 holds = {
                     "gt": left.spare > right.constant,
                     "gteq": left.spare >= right.constant,

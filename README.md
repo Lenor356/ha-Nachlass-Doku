@@ -20,6 +20,8 @@ Smart Home einmal übernehmen muss.
 - Beschreibt auf der Seite **Technik** jede Integration und jede App: was sie macht, wie sie eingerichtet ist, was sie
   steuert und welche Automationen, Skripte und Dashboards sie benutzen. Die Angaben kommen aus Home Assistant selbst, ohne
   Liste bekannter Integrationen. Neue erscheinen deshalb von allein.
+- **Notfallseite:** Was tun, wenn Home Assistant nicht mehr läuft, wer kann helfen, wo liegt die Sicherung. Schritte und Adressen
+  füllt das Hausbuch aus, den Rest trägst du ein. Zum Ausdrucken gedacht.
 - Zeigt auf der Seite **Zugänge**, wo Passwörter und Anmeldungen stehen (Datei, Zeile, Integration, Konto), aber nie das
   Passwort selbst. Eigene Einträge wie „Router: Umschlag im Tresor“ lassen sich ergänzen.
 - Sucht über alles und filtert nach Art, Zustand, Fundort, „ohne Begründung“ und „mit Befund“.

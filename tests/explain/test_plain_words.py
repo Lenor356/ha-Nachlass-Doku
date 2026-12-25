@@ -337,3 +337,13 @@ def test_defined_is_not_the_same_as_having_a_value() -> None:
     where = [{"condition": "template", "value_template": template}]
     step = explain(triggers=WHEN, conditions=where, actions=[ON])["steps"][1]
     assert step["code"] and "vorher" not in step["text"]
+
+
+def test_checked_value_needs_no_hint() -> None:
+    template = "{{ is_number(states('sensor.t')) and states('sensor.t')|float(0) < 5 }}"
+    where = [{"condition": "template", "value_template": template}]
+    step = explain(triggers=WHEN, conditions=where, actions=[ON])["steps"][1]
+    assert (
+        step["text"] == "Nur wenn ‚Temp‘ einen Zahlenwert hat und der Wert von ‚Temp‘ unter 5 liegt"
+    )
+    assert not step["code"]

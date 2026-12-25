@@ -383,6 +383,8 @@ TEXT = {
     "var_off_given": "{s} is present and not true",
     "m_update": "the last change of {x}",
     "or_no_value": "{x} (or there is no value)",
+    "has_number": "{s} has a numeric value",
+    "no_number": "{s} has no numeric value",
     "template_gap": "[…]",
     "template_in_text": "[{x}]",
     "nothing_configured": "no condition is configured",

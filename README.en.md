@@ -20,6 +20,8 @@ take over your smart home.
 - The **Systems** page describes every integration and app: what it does, how it is set up, what it controls and which
   automations, scripts and dashboards use it. The details come from Home Assistant itself, without a list of known
   integrations, so new ones appear on their own.
+- **Emergency page:** what to do when Home Assistant no longer runs, who can help, where the backup is. Steps and addresses are
+  filled in for you, you add the rest. Made for printing.
 - The **Access** page shows where passwords and logins are kept (file, line, integration, account), never the password.
 - Search with filters for kind, status and source.
 - Rebuilds the book every month and shows what changed.
