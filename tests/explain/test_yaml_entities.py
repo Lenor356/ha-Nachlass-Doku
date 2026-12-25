@@ -46,3 +46,21 @@ def test_helpers_name_period_and_method():
     assert "den Mittelwert aus: ‚A‘ und ‚B‘" in summary("min_max", both, "helper")
     count = {"entity_id": "sensor.a", "type": "count", "state": ["an"]}
     assert summary("history_stats", count, "helper").startswith("Zählt, wie oft ‚A‘")
+
+
+def test_addresses_and_commands_show_only_their_core():
+    address = "http://192.0.2.1:80/api/abcdef1234567890abcdef1234567890/lights?sid=9"
+    assert "abcdef" not in summary("rest", {"resource": address})
+    assert "„http://192.0.2.1:80“" in summary("rest", {"resource": address})
+    command = "/usr/bin/redis-cli -a geheim get x"
+    assert summary("command_line", {"command": command}).endswith("„redis-cli“.")
+
+
+def test_tariffs_buttons_and_shares():
+    meter = {"source": "sensor.a", "cycle": "daily", "tariffs": ["ht", "nt"]}
+    obj = {"id": "select.x", "kind": "helper", "section": "utility_meter", "config": meter}
+    assert "welcher Tarif" in explain_object(obj, NAMES, "de")["summary"]
+    press = {"press": [{"action": "light.turn_on", "target": {"entity_id": "sensor.a"}}]}
+    assert summary("template", press).startswith("Beim Drücken: schaltet ‚A‘ ein")
+    ratio = {"entity_id": "sensor.a", "type": "ratio", "state": ["on"]}
+    assert "Anteil der Zeit" in summary("history_stats", ratio, "helper")

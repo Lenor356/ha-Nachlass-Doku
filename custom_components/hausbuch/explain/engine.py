@@ -564,19 +564,41 @@ class _Explainer(Phrases):
         # Bei einem Skript kann der Aufrufer jede Variable überschreiben.
         if kind not in ("automation", "script"):
             return
-        self.constants, derived = constant_variables(config, kind)
-        for _round in range(3):  # Werte, die nur mit Feststehendem rechnen
-            for name, template in list(derived.items()):
-                value = self.reader.known(template)
-                if isinstance(value, (list, bool, int)):
+        for name, raw in constant_variables(config, kind):
+            if not _has_template(raw):
+                self.constants[name] = raw
+            elif isinstance(raw, str):
+                value = self.reader.known(raw)
+                if isinstance(value, (list, bool, int)) or value in ("true", "false"):
                     self.constants[name] = value
-                    del derived[name]
-                elif found := self.reader.targets(template):
+                elif found := self.reader.targets(raw):
                     if found[0]:
                         self.reachable[name] = found
                     else:
                         self.constants[name] = []
-                        del derived[name]
+
+    def normalize(self, node: Any, depth: int = 0) -> Any:
+        """``enabled`` als Wahrheitswert, soweit er feststeht; sonst bleibt die Vorlage."""
+        if depth > 60:
+            return node
+        if isinstance(node, (list, tuple)):
+            return [self.normalize(x, depth + 1) for x in node]
+        if not isinstance(node, Mapping):
+            return node
+        out = {k: self.normalize(v, depth + 1) for k, v in node.items()}
+        if isinstance(value := node.get("enabled"), str):
+            known = self.reader.known(value) if is_template(value) else value
+            word = str(known).strip().lower()
+            if word in ("true", "yes", "on", "1", "enable"):
+                out["enabled"] = True
+            elif word in ("false", "no", "off", "0", "disable"):
+                out["enabled"] = False
+        return out
+
+    @staticmethod
+    def _settled(item: Any) -> bool:
+        """Sicher eingeschaltet; ``enabled`` als offene Vorlage zählt nicht."""
+        return not isinstance(item, Mapping) or item.get("enabled", True) is True
 
     # -- Ziele --------------------------------------------------------------------------------
 
@@ -1416,7 +1438,7 @@ class _Explainer(Phrases):
         out = {}
         for key, value in node.items():
             if isinstance(value, str) and key not in _CONDITION_KEYS and is_template(value):
-                known = self.reader.known(value)
+                known = self.reader.known(value, only_choice=True)
                 fits = known not in (None, [], {}, "") and not isinstance(known, bool)
                 fits |= known == [] and key == "entity_id"
                 out[key] = known if fits and not _has_template(known) else value
@@ -1559,6 +1581,14 @@ class _Explainer(Phrases):
         return self.t("trigger_was", x=self.trigger_ids(_as_list(raw.get("id"))) or "?")
 
     def _condition_device(self, raw: Mapping[str, Any]) -> str:
+        text = self._device_condition(raw)
+        if raw.get("for") is None:
+            return text
+        duration, _ = self.period(raw["for"])
+        since = self.t("since", d=duration) if duration else self.t("template_duration")
+        return f"{text} ({since})"
+
+    def _device_condition(self, raw: Mapping[str, Any]) -> str:
         kind = str(raw.get("type") or "")
         subject = self._device_subject(raw)
         quantity = self.x.DEVICE_QUANTITIES.get(kind.removeprefix("is_"))
@@ -2081,11 +2111,12 @@ class _Explainer(Phrases):
         *,
         disabled: bool = False,
         start: int = 1,
+        kind: str = "and",
     ) -> None:
         """Bedingungen; Verknüpfungen mit mehreren Teilen werden aufgefächert."""
         index = start
         for raw in items:
-            if self._verdict(raw) is True:
+            if kind == "and" and self._verdict(raw) is True:
                 continue  # mit den Einstellungen immer erfüllt
             self._condition_step(raw, phase, f"{prefix}{index}", depth, lead, disabled)
             index += 1
@@ -2101,8 +2132,11 @@ class _Explainer(Phrases):
             key = {"and": "all_true", "or": "one_true", "not": "none_true"}[kind]
             head = f"{self.t(lead, x=self.t(key))}:"
             own = {k: v for k, v in _mapping(raw).items() if k in ("alias", "note", "enabled")}
-            self.add(phase, no, depth, lambda: head, own, disabled=off)
-            self.condition_steps(parts, phase, f"{no}.", depth + 1, "point", disabled=off)
+            mark = "condition" if phase == "condition" else "guard"
+            self.add(phase, no, depth, lambda: head, own, disabled=off, kind=mark)
+            self.condition_steps(
+                parts, phase, f"{no}.", depth + 1, "point", disabled=off, kind=kind
+            )
             return
 
         def make() -> str:
@@ -2124,7 +2158,7 @@ class _Explainer(Phrases):
         index = start
         items = _as_list(raw)
         for number, item in enumerate(items):
-            if _mapping(item).get("enabled") is not False and self._is_guard(item):
+            if self._settled(item) and self._is_guard(item):
                 fixed = self._verdict(item)
                 if fixed is True:
                     continue
@@ -2142,17 +2176,76 @@ class _Explainer(Phrases):
                     self.never += len(self.steps) - before
                     del self.steps[before:]
                 index += len(self.steps) > before
+                ends = "stop" in _mapping(item) and self._settled(item)
             else:
                 # Steht der Zweig schon fest, zählt nur sein Inhalt.
                 self.never += self._amount([item]) - self._amount(live) - 1
-                index = self.action_steps(live, prefix, depth, disabled=disabled, start=index)
+                note = _mapping(item).get("note")
+                if note or (number < len(items) - 1 and self._stops_early(live)):
+                    # Eine Bedingung darin beendet nur diesen Teil, nicht den ganzen Ablauf.
+                    frame = {"sequence": live} | ({"note": note} if note else {})
+                    before = len(self.steps)
+                    self._action_step(frame, f"{prefix}{index}", depth, disabled)
+                    index += len(self.steps) > before
+                else:
+                    index = self.action_steps(live, prefix, depth, disabled=disabled, start=index)
+                ends = self._ends(live)
+            if ends and self.constants and not disabled:
+                self.never += self._amount(items[number + 1 :])
+                break
         return index
+
+    def _stops_early(self, items: list[Any]) -> bool:
+        """Ob eine offene Bedingung den Rest dieser Folge abbrechen kann."""
+        return any(
+            (self._is_guard(x) and self._verdict(x) is None)
+            or self._stops_early(self._live(x) or [])
+            for x in self._active(items)
+        )
+
+    def _ends(self, items: list[Any]) -> bool:
+        """Ob die Folge sicher mit ``stop`` endet."""
+        for item in self._active(items):
+            if self._is_guard(item) and self._verdict(item) is not True:
+                return False
+            if "stop" in _mapping(item) and self._settled(item):
+                return True
+            if (live := self._live(item)) is not None and self._ends(live):
+                return True
+        return False
+
+    def _lanes(self, raw: Any) -> list[Any]:
+        """Gleichzeitige Zweige einzeln: Keiner beeinflusst den anderen."""
+        lanes: list[Any] = []
+        for item in _as_list(raw):
+            if isinstance(item, (list, tuple)):
+                item = {"sequence": list(item)}
+            for _round in range(10):
+                live = self._live(item)
+                if live is None:
+                    break
+                self.never += self._amount([item]) - self._amount(live) - 1
+                item = live[0] if len(live) == 1 else {"sequence": live} if live else None
+            if item is None:
+                continue
+            if self._settled(item) and self._is_guard(item) and self._verdict(item) is not None:
+                self.never += 1
+                continue
+            lanes.append(item)
+        return lanes
 
     def _does_nothing(self, data: Mapping[str, Any]) -> bool:
         """Schritt aus einer Vorlage, dessen Einstellung leer geblieben ist."""
         if "delay" in data:
             return self.is_zero(data["delay"])
-        if not isinstance(self._service_name(data), str):
+        name = self._service_name(data)
+        if not isinstance(name, str):
+            return False
+        # Skripte, Befehle und fremde Dienste laufen auch ohne Entität.
+        domain, _, method = name.lower().partition(".")
+        if domain == "script" and method not in ("turn_on", "turn_off", "toggle"):
+            return False
+        if domain != "homeassistant" and domain not in self.x.NOUNS:
             return False
         found: list[Any] = []
         for place in (data, data.get("target"), data.get("data")):
@@ -2172,7 +2265,7 @@ class _Explainer(Phrases):
     def _live(self, item: Any) -> list[Any] | None:
         """Inhalt des Zweigs, der mit den Einstellungen sicher läuft; ``None``: noch offen."""
         data = _mapping(item)
-        if data.get("enabled") is False or not self.constants:
+        if not self._settled(item) or not self.constants:
             return None
         if "if" in data:
             fixed = self._verdict_all(data["if"])
@@ -2242,7 +2335,8 @@ class _Explainer(Phrases):
             key = "parallel" if "parallel" in data else "sequence"
             before = len(self.steps)
             self._head(no, depth, data, off, lambda: self.t(key), {})
-            self.action_steps(data[key], f"{no}.", depth + 1, disabled=off)
+            inner = self._lanes(data[key]) if key == "parallel" else data[key]
+            self.action_steps(inner, f"{no}.", depth + 1, disabled=off)
             if len(self.steps) == before + 1:
                 self.steps.pop()  # nichts darin
         elif "condition" in data or any(key in data for key in _LOGIC):
@@ -2323,7 +2417,8 @@ class _Explainer(Phrases):
             return parts
         for item in self._active(_as_list(raw)):
             data = _mapping(item)
-            if self._is_guard(item) and (fixed := self._verdict(item)) is not None:
+            fixed = self._verdict(item) if self._settled(item) and self._is_guard(item) else None
+            if fixed is not None:
                 if fixed:
                     continue
                 break
@@ -2600,6 +2695,7 @@ class _Explainer(Phrases):
         actions = self._first(config, "actions", "action", "sequence")
         self._index_triggers(triggers)
         self.useful = self._find_live(triggers, conditions)
+        dead = self._is_dead([*conditions, *_as_list(actions)])
         actions = self._fill_in(actions)
         has_logic = bool(triggers or _as_list(actions))
         blueprint = self._blueprint(config, has_logic)
@@ -2609,11 +2705,13 @@ class _Explainer(Phrases):
         if blueprint and not has_logic:
             return blueprint
         triggers = [x for x, useful in zip(triggers, self.useful, strict=True) if useful]
-        return self.flow_summary(triggers, conditions, actions, False)
+        return self._dead_text(dead, self.flow_summary(triggers, conditions, actions, False))
 
     def script(self, config: Mapping[str, Any]) -> str:
         """Skript mit allen Schritten."""
-        sequence = self._fill_in(self._first(config, "sequence", "actions", "action"))
+        sequence = self._first(config, "sequence", "actions", "action")
+        dead = self._is_dead(_as_list(sequence))
+        sequence = self._fill_in(sequence)
         has_logic = bool(_as_list(sequence))
         blueprint = self._blueprint(config, has_logic)
         if fields := _mapping(config.get("fields")):
@@ -2625,7 +2723,28 @@ class _Explainer(Phrases):
         self.action_steps(sequence, "", 0)
         if blueprint and not has_logic:
             return blueprint
-        return self.flow_summary([], [], sequence, True)
+        return self._dead_text(dead, self.flow_summary([], [], sequence, True))
+
+    def _is_dead(self, items: list[Any]) -> bool:
+        """Verhindert eine feste Bedingung am Anfang alles, wird der Ablauf ganz gezeigt."""
+        for item in self._active(items):
+            if not self._is_guard(item):
+                if "variables" in _mapping(item):
+                    continue
+                return False
+            if self._settled(item) and self._verdict(item) is False:
+                self.constants = {}
+                self.reachable = {}
+                self.live = None
+                self.useful = [True] * len(self.useful)
+                return True
+        return False
+
+    def _dead_text(self, dead: bool, text: str) -> str:
+        if not dead:
+            return text
+        self.steps.insert(0, _note_step(self, self.t("never_at_all")) | {"no": "0", "kind": "hint"})
+        return f"{self.t('never_at_all')} {self.t('never_else', x=text)}"
 
     def _blueprint(self, config: Mapping[str, Any], has_logic: bool) -> str:
         """Hinweis auf die Vorlage samt eingetragener Werte; liefert die Zusammenfassung."""
@@ -2787,6 +2906,11 @@ class _Explainer(Phrases):
         own = [item for item in _csv(source) if item != entity]
         members = self.join([self.entity(x) for x in own], "and", MAX_LIST)
         subject = members or self.t("h_source_unknown")
+        if kind == "utility_meter" and entity.startswith("select."):
+            tariffs = self.join([self.quote(x) for x in _as_list(config.get("tariffs"))], "or")
+            return self.t("h_tariff", x=tariffs or "?")
+        if kind == "utility_meter" and members and str(config.get("cycle") or "none") == "none":
+            return self.t("h_utility_meter_none", s=subject)
         if kind == "utility_meter" and members and config.get("cycle") in self.x.CYCLES:
             cycle = self.x.CYCLES[config["cycle"]]
             return self.t("h_utility_meter_cycle", s=subject, c=cycle)
@@ -2796,7 +2920,9 @@ class _Explainer(Phrases):
             return self.t("h_min_max_type", s=subject, k=self.x.COMBINED[config["type"]])
         if kind == "history_stats" and members and config.get("state") is not None:
             states = [self.state_name(own[0], x) for x in _as_list(config["state"])]
-            key = "h_history_count" if config.get("type") == "count" else "h_history_time"
+            key = {"count": "h_history_count", "ratio": "h_history_ratio"}.get(
+                str(config.get("type")), "h_history_time"
+            )
             return self.t(key, s=subject, x=self.join(states, "or"))
         if kind == "statistics" and members:
             duration, _ = self.period(config.get("max_age"))
@@ -2850,7 +2976,7 @@ class _Explainer(Phrases):
         key = f"h_{kind}"
         if key in self.x.TEXT:
             return self.t(key, s=subject)
-        return self.t("h_other", x=self.tech(kind or "?"))
+        return self.t("h_other", x=self.tech(section or kind or "?"))
 
     def yaml_entity(self, obj: Mapping[str, Any], config: Mapping[str, Any]) -> str:
         """Was eine in YAML angelegte Entität tut, aus ihrer Konfiguration."""
@@ -2903,16 +3029,42 @@ class _Explainer(Phrases):
                     label = str(key).removesuffix("topic").strip("_").replace("_", " ")
                     parts.append(f"{label} {self.tech(value)}".strip())
         else:
-            source = self._first(config, "resource", "command", "query", "value_template")
             text = self.t("y_other", x=self.tech(section))
-            if isinstance(source, str) and not is_template(source):
-                parts.append(self.tech(source))
+            # Adresse und Befehl nur im Kern: Dahinter stehen oft Schlüssel.
+            place = self._first(config, "resource", "command", "command_state")
+            if isinstance(place, str) and (
+                found := re.match(r"\s*(\w+://)(?:[^/@\s]*@)?([\w.\-]+(?::\d+)?)", place)
+            ):
+                parts.append(self.tech(found.group(1) + found.group(2)))
+            elif isinstance(place, str) and (found := re.match(r"\s*([\w./\-]+)", place)):
+                parts.append(self.tech(found.group(1).rsplit("/", 1)[-1]))
         if isinstance(unit, str) and unit:
             parts.append(self.t("y_unit", x=unit))
         shown = "; ".join(parts[:8])
         return f"{text}: {shown}." if shown else f"{text}."
 
     def _template_helper(self, config: Mapping[str, Any]) -> str:
+        """Woraus sich der Wert ergibt und was beim Bedienen geschieht."""
+        told = []
+        for key, value in config.items():
+            items = _as_list(value)
+            if key in ("trigger", "triggers", "condition", "conditions", "variables") or not (
+                items
+                and all(isinstance(x, Mapping) for x in items)
+                and any(self._service_name(x) or "choose" in x or "if" in x for x in items)
+            ):
+                continue
+            phrase = self.actions_phrase(items)
+            if phrase:
+                name = f"on_{key}"
+                lead = self.t(name) if name in self.x.TEXT else self.t("on_other", k=self.tech(key))
+                told.append(f"{lead}: {phrase}.")
+        state = self._first(config, "state", "value_template", "state_template")
+        if told and not isinstance(state, str):
+            return " ".join(told)
+        return " ".join([self._template_state(config), *told])
+
+    def _template_state(self, config: Mapping[str, Any]) -> str:
         template = self._first(config, "state", "value_template", "state_template")
         if isinstance(template, str):
             clause = self.reader.condition(template)
@@ -2941,6 +3093,8 @@ def explain_object(obj: dict, names: dict[str, str], language: str) -> dict:
             explainer.blueprint_path = blueprint
         if isinstance(raw, (list, tuple)) and kind == "script":
             config = {"sequence": raw}
+        if kind in ("automation", "script"):
+            config = explainer.normalize(config)
         explainer.variables = fixed_variables(config)
         explainer.learn_names(config, kind)
         if kind == "automation":

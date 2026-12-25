@@ -15,6 +15,8 @@ from typing import Any
 
 from jinja2 import Environment, nodes
 
+from .const import REDACTED
+
 ENTITY = re.compile(r"^[a-z_][a-z0-9_]*\.[a-z0-9_]+$")
 _PASS_THROUGH = frozenset(
     {"default", "d", "first", "join", "last", "list", "lower", "random", "replace", "sort"}
@@ -289,18 +291,16 @@ def fixed_variables(config: Any) -> dict[str, Any]:
     return {str(k): v for k, v in found.items() if k not in conflicts and _is_fixed(v)}
 
 
-def constant_variables(
-    config: Any, kind: str = "automation"
-) -> tuple[dict[str, Any], dict[str, str]]:
+def constant_variables(config: Any, kind: str = "automation") -> list[tuple[str, Any]]:
     """Variablen, die für den ganzen Ablauf feststehen, etwa Blueprint-Einstellungen.
 
-    Geliefert werden die festen Werte und die Vorlagen, die sich vielleicht daraus berechnen
-    lassen. Es zählt nur, was vor allem anderen gesetzt wird. Was unterwegs neu gesetzt wird
+    Geliefert werden sie in der Reihenfolge, in der HA sie setzt, samt der Vorlagen, die sich
+    vielleicht aus den vorigen berechnen lassen. Es zählt nur, was vor allem anderen gesetzt wird. Was unterwegs neu gesetzt wird
     oder eine Antwort aufnimmt, bleibt außen vor. Vorgaben eines Skripts zählen nicht, denn der
     Aufrufer darf sie überschreiben; die ersten Schritte des Skripts gelten dagegen immer.
     """
     if not isinstance(config, Mapping):
-        return {}, {}
+        return []
     first: list[Any] = []
     if kind == "automation":
         first += [config.get("trigger_variables"), config.get("variables")]
@@ -339,10 +339,24 @@ def constant_variables(
     if kind != "automation" and isinstance(fields, Mapping):
         # Ein Schritt, der eine Angabe überschreibt, rechnet meist mit ihr weiter.
         values = {k: v for k, v in values.items() if k not in fields}
-    once = {str(k): v for k, v in values.items() if counts.get(k) == 1}
-    fixed = {k: v for k, v in once.items() if not _has_template(v)}
-    derived = {k: v for k, v in once.items() if isinstance(v, str) and k not in fixed}
-    return fixed, derived
+    return [
+        (str(k), v)
+        for k, v in values.items()
+        if counts.get(k) == 1 and k not in _BUILT_IN and not _is_hidden(v)
+    ]
+
+
+# Diese Namen setzt HA selbst.
+_BUILT_IN = frozenset({"repeat", "wait", "trigger", "this", "context"})
+
+
+def _is_hidden(value: Any) -> bool:
+    """Geschwärztes ist kein Wert, mit dem sich rechnen lässt."""
+    if isinstance(value, str):
+        return REDACTED in value
+    if isinstance(value, Mapping):
+        return any(_is_hidden(v) for v in value.values())
+    return isinstance(value, (list, tuple)) and any(_is_hidden(v) for v in value)
 
 
 def _has_template(value: Any) -> bool:

@@ -48,3 +48,6 @@ STORAGE_HELPERS: Final = HELPER_DOMAINS - {"group"}
 
 # Ab dieser Dauer lohnt der Hinweis, dass ein Neustart die Wartezeit verwirft.
 LONG_WAIT_SECONDS: Final = 15 * 60
+
+# Steht überall, wo ein Geheimnis stand.
+REDACTED = "•••••"

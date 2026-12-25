@@ -28,7 +28,7 @@ def baseline(objects: Mapping[str, dict[str, Any]], configs: Mapping[str, Any]) 
             "config": None if obj["kind"] == "dashboard" else configs.get(object_id),
         }
         for object_id, obj in objects.items()
-        if obj["kind"] in TRACKED_KINDS and not obj.get("missing")
+        if (obj["kind"] in TRACKED_KINDS or obj.get("section")) and not obj.get("missing")
     }
 
 

@@ -506,7 +506,7 @@ def run():
         page.wait_for_timeout(1500)
         assert page.evaluate("window.printed") == 1
         assert (
-            page.evaluate("window.frame.contentDocument.querySelectorAll('article').length") == 12
+            page.evaluate("window.frame.contentDocument.querySelectorAll('article').length") == 14
         )
         paper = page.evaluate("window.frame.contentDocument.body.textContent")
         assert "secrets.yaml, Zeile 3" in paper and "Umschlag im Tresor" in paper

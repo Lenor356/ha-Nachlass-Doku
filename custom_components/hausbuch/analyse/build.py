@@ -829,9 +829,16 @@ class Builder:
         if old_baseline and self.memory.version != VERSION:
             # Eine andere Fassung des Hausbuchs liest Integrationen anders aus. Das ist keine
             # Änderung am Haus.
-            parts = ("integration", "app", "dashboard")
-            old_baseline = {k: v for k, v in old_baseline.items() if v["kind"] not in parts} | {
-                k: v for k, v in new_baseline.items() if v["kind"] in parts
+            def fresh(entry: Mapping[str, Any]) -> bool:
+                return entry["kind"] in ("integration", "app", "entity")
+
+            known_kinds = {v["kind"] for v in old_baseline.values()}
+            old_baseline = {k: v for k, v in old_baseline.items() if not fresh(v)} | {
+                k: v
+                for k, v in new_baseline.items()
+                if fresh(v)
+                or v["kind"] not in known_kinds
+                or (k == energy.ENERGY_ID and k not in old_baseline)
             }
         changes = change_rules.compare(
             old_baseline, new_baseline, complete=complete, language=self.language
@@ -896,7 +903,7 @@ class Builder:
                 "counts": counts,
             },
             "chapters": chapters,
-            "objects": {o: lite(v) for o, v in visible.items()},
+            "objects": {o: lite(v, o in self.mentions) for o, v in visible.items()},
             "energy": self._energy(),
             "yaml": self._yaml_sections(),
             "sections": {
@@ -1014,14 +1021,15 @@ _LITE_KEYS = (
 )
 
 
-def lite(obj: Mapping[str, Any]) -> dict[str, Any]:
-    """Kurzfassung eines Objekts für das Buch."""
+def lite(obj: Mapping[str, Any], mentioned: bool = False) -> dict[str, Any]:
+    """Kurzfassung eines Objekts für das Buch; ``mentioned``: steht noch woanders."""
     result = {key: obj[key] for key in _LITE_KEYS}
     if obj.get("missing"):
         result["missing"] = True
     if section := obj.get("section"):
         result["section"] = section
-        result["used"] = len({e["from"] for e in obj["edges_in"]})
+        if (used := len({e["from"] for e in obj["edges_in"]})) or not mentioned:
+            result["used"] = used
     return result
 
 

@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING, Any, NoReturn
 
 from jinja2 import Environment, TemplateError, nodes
 
+from ..const import REDACTED
+
 if TYPE_CHECKING:
     from .engine import Phrases
 
@@ -94,6 +96,7 @@ class TemplateReader:
     def __init__(self, phrases: Phrases) -> None:
         """Merkt sich, wer Namen und Sätze liefert."""
         self._local: dict[str, tuple[bool, Any]] = {}
+        self._only_choice = False
         # Ein Teil der letzten Bedingung ließ sich nicht übersetzen
         self.partial = False
         self._p = phrases
@@ -138,6 +141,9 @@ class TemplateReader:
                     out.append(part.data)
                     continue
                 try:
+                    if isinstance(fixed := self._fixed_text(part), str):
+                        out.append(fixed)
+                        continue
                     out.append(self._p.t("template_in_text", x=self._describe(part, variables, 0)))
                 except Exception:  # noqa: BLE001 - unlesbare Vorlagen bleiben Code
                     out.append(gap)
@@ -145,6 +151,14 @@ class TemplateReader:
         text = "".join(out)
         # Mehrere Lücken hintereinander sagen nicht mehr als eine.
         return re.sub(rf"{re.escape(gap)}(?:\s*{re.escape(gap)})+", gap, text), complete
+
+    def _fixed_text(self, node: nodes.Node) -> str | None:
+        try:
+            value = self._known(node)
+        except Unsupported, KeyError, TypeError:
+            return None
+        plain = isinstance(value, (str, int, float)) and not isinstance(value, bool)
+        return str(value) if plain and "{" not in str(value) else None
 
     # -- Aufbau -------------------------------------------------------------------------------
 
@@ -216,8 +230,12 @@ class TemplateReader:
 
     # -- Feststehendes -----------------------------------------------------------------------
 
-    def known(self, template: str) -> Any:
-        """Wert einer Vorlage, die nur mit Feststehendem rechnet, sonst ``None``."""
+    def known(self, template: str, *, only_choice: bool = False) -> Any:
+        """Wert einer Vorlage, die nur mit Feststehendem rechnet, sonst ``None``.
+
+        ``only_choice``: Hat eine Liste nur einen Eintrag, gilt er auch bei unbekannter Nummer.
+        """
+        self._only_choice = only_choice
         tree = _parse(template)
         if tree is None:
             return None
@@ -256,8 +274,8 @@ class TemplateReader:
                     if not isinstance(part, nodes.TemplateData):
                         found.append(self._known(part))
                     elif text := part.data.strip():
-                        fixed = {"[]": [], "true": True, "false": False}
-                        found.append(fixed[text.lower()])
+                        # Klein geschrieben bleibt es in HA ein Text, und der gilt als „ja“.
+                        found.append({"[]": [], "True": True, "False": False}.get(text, text))
             else:
                 _fail()
 
@@ -293,7 +311,9 @@ class TemplateReader:
                 return None
             base = self._known(node.args[0])
             items = [base] if isinstance(base, str) else list(base)
-            if not all(self._is_entity(x) and not x.startswith("group.") for x in items):
+            if not all(
+                self._is_entity(x) and x.split(".")[0] not in ("group", "zone") for x in items
+            ):
                 return None
             state = ""
             for step in reversed(filters):
@@ -343,6 +363,8 @@ class TemplateReader:
             if not variables and (fixed := self._verdict(expr, 0)) is not None:
                 return fixed
         value = self.known(template)
+        if isinstance(value, str) and value.lower() in ("true", "false"):
+            return value.lower() == "true"
         return value if isinstance(value, bool) else None
 
     def _verdict(self, node: nodes.Node, depth: int) -> bool | None:
@@ -427,9 +449,12 @@ class TemplateReader:
             _fail()
         if isinstance(node, nodes.Getitem):
             inner = self._known(node.node)
-            if isinstance(inner, (list, tuple)) and len(inner) == 1:
-                return inner[0]  # Es gibt nur diesen einen.
-            key = self._known(node.arg)
+            try:
+                key = self._known(node.arg)
+            except Unsupported:
+                if self._only_choice and isinstance(inner, (list, tuple)) and len(inner) == 1:
+                    return inner[0]
+                raise
             if isinstance(inner, dict) and key in inner:
                 return inner[key]
             if isinstance(inner, (list, tuple)) and type(key) is int and 0 <= key < len(inner):
@@ -468,7 +493,9 @@ class TemplateReader:
             and len(node.args) == 1
         ):
             return [] if self._known(node.args[0]) == [] else _fail()
-        return self._constant(node, {})
+        value = self._constant(node, {})
+        # Hinter zwei geschwärzten Stellen stehen meist verschiedene Werte.
+        return _fail() if REDACTED in str(value) else value
 
     # -- Bedingungen --------------------------------------------------------------------------
 

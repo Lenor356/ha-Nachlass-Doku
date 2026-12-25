@@ -21,7 +21,7 @@ def _items(value: Any) -> list[Mapping[str, Any]]:
 def _values(node: Mapping[str, Any]) -> Iterator[tuple[str, Any]]:
     """Alle eingetragenen Werte, auch die aus ``power_config`` und alten Netzeinträgen."""
     for key, value in node.items():
-        if key in ("type", "name") or value in (None, "", [], {}):
+        if key in ("type", "name", "cost_adjustment_day") or value in (None, "", [], {}, 0):
             continue
         if isinstance(value, Mapping):
             yield from _values(value)

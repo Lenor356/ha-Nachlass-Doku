@@ -12,7 +12,7 @@ function sheet(app, full, loaded) {
   const part = (key, ...kids) => { const k = kids.flat().filter(Boolean); return k.length ? h("section", {}, h("h3", {}, t(`s.${key}`)), k) : null; };
   return h("div", { class: "paper" },
     h("section", { class: "title" }, picture({ dark: false }), h("h1", {}, book.meta.location ? t("home.title", { name: book.meta.location }) : t("home.title0")), book.overview?.text ? prose(app, book.overview) : h("p", {}, t("home.lead")), h("p", { class: "small" }, t("cov.when", { date: t.date(book.meta.created), v: book.meta.ha_version, s: Math.max(.1, Math.round((book.meta.duration_ms || 0) / 100) / 10) }))),
-    h("section", { class: "toc" }, h("h2", {}, t("p.contents")), h("ol", {}, book.chapters.map((c) => h("li", {}, c.title)), h("li", {}, t("pt.title")), book.access && h("li", {}, t("nav.access"))),
+    h("section", { class: "toc" }, h("h2", {}, t("p.contents")), h("ol", {}, book.chapters.map((c) => h("li", {}, c.title)), book.energy?.length > 0 && h("li", {}, t("nav.energy")), yamlItems(book).length > 0 && h("li", {}, t("nav.yaml")), h("li", {}, t("pt.title")), book.access && h("li", {}, t("nav.access"))),
       h("dl", {}, ["rule", "owner", "ai", "ai_guess"].map((o) => [h("dt", {}, origin(app, o)), h("dd", {}, t(`origin.${o}_t`))]))),
     book.chapters.map((c) => {
       const objs = c.objects.map((id) => book.objects[id]).filter(Boolean);
@@ -23,7 +23,26 @@ function sheet(app, full, loaded) {
         part("notes", objs.flatMap((o) => (loaded.get(o.id)?.notes || []).map((n) => h("div", {}, h("b", {}, o.name), h("p", { class: "prose" }, n.text, " ", origin(app, "owner")))))),
         part("limits", c.limits?.length > 0 && h("ul", {}, c.limits.map((l) => h("li", {}, l.replace(/^(Hier endet die Sicht|The view ends here):\s*/, ""))))),
         full && objs.map((o) => { const s = source(app, o), f = loaded.get(o.id); return h("section", { class: "part" }, h("h3", {}, o.name), h("p", { class: "small" }, `${t(`k.${o.kind}`)}. ${s.label}`, s.spot.map((x) => [" ", h("code", {}, x)]), " ", h("code", {}, o.id)), o.summary && h("p", {}, o.summary), LOGIC.has(o.kind) && f?.steps?.length > 0 && steps(app, f.steps, true)); }));
-    }), tech(app), keys(app));
+    }), power(app), files(app), tech(app), keys(app));
+}
+
+const yamlItems = (book) => Object.values(book.objects).filter((o) => o.kind === "entity" && o.section && o.source?.file);
+
+/** Energie-Dashboard: jeder Wert mit seiner Herkunft. */
+function power(app) {
+  const { t, book } = app;
+  if (!book.energy?.length) return null;
+  const word = (key, rest) => (t.has(key) ? t(key) : String(rest).replace(/_/g, " "));
+  const from = (n) => h("li", {}, h("b", {}, book.objects[n.id]?.name || n.id), " ", book.objects[n.id]?.section ? book.objects[n.id].summary : "", n.kids.length > 0 && h("ul", {}, n.kids.map(from)));
+  return h("article", {}, h("div", { class: "ahead" }, h("h2", {}, t("nav.energy"))), book.energy.map((s) => h("section", { class: "part" }, h("h3", {}, s.name || word(`en.${s.type}`, s.type)),
+    s.rows.map((r) => h("div", {}, h("p", { class: "small" }, word(t.has(`er.${s.type}.${r.role}`) ? `er.${s.type}.${r.role}` : `er.${r.role}`, r.role)), r.from ? h("ul", {}, from(r.from)) : h("p", {}, String(r.value)))))));
+}
+
+/** In YAML angelegte Entitäten nach Datei. */
+function files(app) {
+  const { t, book } = app, by = new Map();
+  yamlItems(book).forEach((o) => by.set(o.source.file, [...(by.get(o.source.file) || []), o]));
+  return by.size ? h("article", {}, h("div", { class: "ahead" }, h("h2", {}, t("nav.yaml"))), [...by].map(([file, xs]) => h("section", {}, h("h3", {}, file), h("ul", {}, xs.map((o) => h("li", {}, h("b", {}, o.name), " ", o.summary, " ", h("code", {}, `${o.id}${o.source.line ? ` · ${o.source.line}` : ""}`))))))) : null;
 }
 
 /** Integrationen und Apps in Kurzform. Einstellungen stehen in der Datei und auf den Seiten. */

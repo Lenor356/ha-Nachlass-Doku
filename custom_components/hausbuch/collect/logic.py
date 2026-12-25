@@ -192,9 +192,14 @@ class DefinitionIndex:
         if section in ("utility_meter", "alert", "counter") and isinstance(value, Mapping):
             for key, item in value.items():
                 entity_id = f"{'alert' if section == 'alert' else 'sensor'}.{key}"
-                if entity_id in self.index.known.entities:
-                    file, line = self._position({key: None})
-                    yield entity_id, Definition(item or {}, file, line, section)
+                tariffs = item.get("tariffs") if isinstance(item, Mapping) else None
+                names = [entity_id, *(f"sensor.{key}_{x}" for x in tariffs or ())]
+                if tariffs:
+                    names.append(f"select.{key}")
+                for name in names:
+                    if name in self.index.known.entities:
+                        file, line = self._position({key: None})
+                        yield name, Definition(item or {}, file, line, section)
 
 
 def redacted_config(

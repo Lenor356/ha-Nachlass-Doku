@@ -176,7 +176,7 @@ function listing(app, page) {
   const place = (o) => (o.source?.type === "yaml" ? o.source.file : null);
   const word = (o) => (helper ? app.hass.localize?.(`component.${o.section}.title`) || book.sections?.[o.section] || o.id.split(".")[0] : t(`k.${o.kind}`));
   const group = { topic: (o) => topic.get(o.chapters?.[0])?.title || t("li.notopic"), room: (o) => room.get(o.area) || t("li.noroom"), file: (o) => place(o) || t("li.ui"), kind: word, name: (o) => (o.name.match(/[\p{L}\d]/u)?.[0] || "#").toUpperCase() };
-  const tests = { on: (o) => o.state === "on" && !o.disabled, off: (o) => o.state === "off" || o.disabled, never: (o) => o.kind !== "scene" && !o.last_triggered, unused: (o) => !o.used, finding: (o) => found.has(o.id) };
+  const tests = { on: (o) => o.state === "on" && !o.disabled, off: (o) => o.state === "off" || o.disabled, never: (o) => o.kind !== "scene" && !o.last_triggered, unused: (o) => o.used === 0, finding: (o) => found.has(o.id) };
   const shows = page === "automations" ? ["on", "off", "never", "finding"] : helper ? ["unused", "finding"] : ["never", "finding"];
   const now = (o) => { const s = app.hass.states?.[o.id]; return s && t("li.now", { x: app.hass.formatEntityState?.(s) || `${s.state}${s.attributes.unit_of_measurement ? ` ${s.attributes.unit_of_measurement}` : ""}` }); };
   const row = (o) => h("li", {}, app.link(objPath(o.id), {}, o.name),
@@ -212,7 +212,7 @@ function energy(app) {
   const from = (n, deep) => {
     const o = book.objects[n.id], where = o?.source?.file && `${o.source.file}${o.source.line ? `:${o.source.line}` : ""}`;
     const platform = app.hass.entities?.[n.id]?.platform, name = platform && (book.integrations.find((i) => i.domain === platform)?.name || platform);
-    const line = [ref(app, n.id), h("span", { class: "live-v" }, live(n.id)), h("p", {}, (o?.section || o?.kind === "helper") && o.summary ? o.summary : name ? t("en.source", { x: name }) : ""), where && h("small", { class: "facts" }, where)];
+    const line = [ref(app, n.id), o?.missing && h("span", { class: "tag bad" }, t("en.missing")), h("span", { class: "live-v" }, live(n.id)), h("p", {}, (o?.section || o?.kind === "helper") && o.summary ? o.summary : name ? t("en.source", { x: name }) : ""), where && h("small", { class: "facts" }, where)];
     return h("li", {}, line, n.kids.length > 0 && h("details", { open: deep < 1 }, h("summary", {}, `${t("en.from")} (${n.kids.length})`), h("ul", { class: "tree" }, n.kids.map((k) => from(k, deep + 1)))));
   };
   const item = (s) => s.rows.map((r) => h("div", { class: "erow" }, h("b", {}, word(t.has(`er.${s.type}.${r.role}`) ? `er.${s.type}.${r.role}` : `er.${r.role}`, r.role)),
@@ -220,7 +220,7 @@ function energy(app) {
   const types = new Map();
   list.forEach((s) => types.set(s.type, [...(types.get(s.type) || []), s]));
   return h("div", {}, head(t("nav.energy"), t("en.t"), h("div", { class: "row" }, app.link("/energy", { class: "btn main" }, icon("out"), t("en.open")), app.link("/config/energy", { class: "btn" }, t("en.set")))),
-    !list.length && h("p", { class: "none" }, t("li.none")),
+    !list.length && h("p", { class: "none" }, t(book.energy ? "en.none" : "li.old")),
     [...types].map(([type, xs]) => h("section", {}, h("h2", {}, word(`en.${type}`, type), " ", h("span", { class: "cnt" }, xs.length)), chunked(app, xs, (s) => h("div", { class: "obj ebox" }, s.name && h("h3", {}, s.name), item(s)), { size: 20, cls: "stack" }))));
 }
 
@@ -246,7 +246,7 @@ function yaml(app) {
       if (d.open) fill();
       return d;
     }).filter(Boolean);
-    body.replaceChildren(...(boxes.length ? boxes : [h("p", { class: "none", role: "status" }, t(files.size ? "li.none" : "ya.none"))]));
+    body.replaceChildren(...(boxes.length ? boxes : [h("p", { class: "none", role: "status" }, t(files.size ? "li.none" : book.yaml ? "ya.none" : "li.old"))]));
   };
   const q = h("input", { type: "search", value: st.q, "data-k": "ya-q", oninput: debounce(() => { st.q = q.value.trim(); draw(); }, 150) });
   draw();

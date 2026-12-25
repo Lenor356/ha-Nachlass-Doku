@@ -16,11 +16,13 @@ function pageNav(app, root, keys) {
 function sentence(app, text, ids) {
   let parts = [text || ""];
   const rest = [];
-  for (const id of ids) {
-    const name = nameOf(app, id);
-    const i = name.length > 2 ? parts.findIndex((p) => typeof p === "string" && p.includes(name)) : -1;
+  // Lange Namen zuerst und möglichst in Anführungszeichen, sonst träfe „Flur“ auch „Flur Decke“.
+  const named = [...ids].map((id) => [id, nameOf(app, id)]).sort((a, b) => b[1].length - a[1].length);
+  const place = (p, name) => { for (const [a, b] of ["‚‘", "„“", "‘’", "“”"]) { const k = p.indexOf(a + name + b); if (k >= 0) return k + 1; } return p.search(new RegExp(`(?<![\\p{L}\\d_.])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\d_.])`, "u")); };
+  for (const [id, name] of named) {
+    const i = name.length > 2 ? parts.findIndex((p) => typeof p === "string" && place(p, name) >= 0) : -1;
     if (i < 0) { rest.push(id); continue; }
-    const at = parts[i].indexOf(name);
+    const at = place(parts[i], name);
     parts.splice(i, 1, parts[i].slice(0, at), ref(app, id), parts[i].slice(at + name.length));
   }
   return [parts, rest];

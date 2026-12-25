@@ -47,8 +47,14 @@ def test_always_true_condition_disappears():
 
 
 def test_everything_after_a_guard_that_never_holds_is_gone():
-    result = automation({"x": 1}, "{{ x == 2 }}", ON)
+    result = automation({"x": 1}, {"delay": 5}, "{{ x == 2 }}", ON)
     assert not any("Lampe" in t for t in texts(result))
+
+
+def test_routine_that_never_does_anything_says_so_and_stays_visible():
+    result = automation({"x": 1}, "{{ x == 2 }}", ON)
+    assert result["summary"].startswith("Mit den aktuellen Einstellungen passiert hier nie etwas")
+    assert any("Lampe" in t for t in texts(result))
 
 
 @pytest.mark.parametrize(
@@ -116,6 +122,94 @@ def test_trigger_that_can_do_nothing_is_left_out():
         ("trigger", "3"),
         ("action", "1"),
     ]
+
+
+PUMP = {"action": "switch.turn_on", "target": {"entity_id": "switch.p"}}
+
+
+def shown(result):
+    """Welche der beiden Aktionen im Ablauf stehen."""
+    joined = " ".join(texts(result))
+    return ("Lampe A" in joined, "switch.p" in joined)
+
+
+def test_hidden_values_are_never_compared():
+    variables = {"a": "•••••", "b": "•••••"}
+    for test in ("{{ a == b }}", "{{ a == '•••••' }}", "{{ a | length == 5 }}"):
+        assert shown(automation(variables, {"if": [test], "then": [ON], "else": [PUMP]})) == (
+            True,
+            True,
+        )
+
+
+def test_lower_case_false_is_a_text_and_counts_as_true():
+    variables = {"m": "x", "flag": "{% if m == 'auto' %}true{% else %}false{% endif %}"}
+    step = {"if": ["{{ not flag }}"], "then": [ON], "else": [PUMP]}
+    assert shown(automation(variables, step)) == (False, True)
+    # Als Bedingung selbst liest HA den Text aber als „nein“.
+    assert shown(automation(variables, when("{{ flag }}"), PUMP)) == (False, True)
+
+
+@pytest.mark.parametrize("switch", ["{{ 1 == 2 }}", "no", False])
+def test_switched_off_branch_is_not_treated_as_running(switch):
+    result = automation({"an": True}, when("{{ an }}") | {"enabled": switch})
+    assert all(s["disabled"] for s in result["steps"] if "Lampe" in s["text"])
+    guard = {"condition": "template", "value_template": "{{ not an }}", "enabled": switch}
+    assert shown(automation({"an": True}, {"delay": 1}, guard, ON))[0]
+
+
+def test_condition_inside_a_settled_branch_stays_inside():
+    inner = [{"condition": "state", "entity_id": "light.b", "state": "on"}, ON]
+    result = automation({"an": True}, when("{{ an }}", inner), PUMP)
+    depth = {s["text"].split(" ")[0]: s["depth"] for s in result["steps"]}
+    pump = next(s for s in result["steps"] if "switch.p" in s["text"])
+    lamp = next(s for s in result["steps"] if "Lampe A" in s["text"])
+    assert (lamp["depth"], pump["depth"]) == (1, 0), depth
+
+
+def test_parallel_branches_do_not_affect_each_other():
+    guard = {"condition": "template", "value_template": "{{ an }}"}
+    assert shown(automation({"an": False}, {"parallel": [guard, ON, PUMP]})) == (True, True)
+    result = automation({}, {"parallel": [[ON, {"delay": 1}], PUMP]})
+    assert shown(result) == (True, True) and "sequence" in [s["kind"] for s in result["steps"]]
+
+
+def test_scripts_run_even_without_an_entity():
+    step = {"action": "script.melden", "data": {"entity_id": "{{ lampen }}"}}
+    assert any("melden" in t for t in texts(automation({"lampen": []}, step)))
+
+
+def test_missing_list_entry_is_not_the_first_one():
+    step = {"if": ["{{ n.split(',')[1] == 'a' }}"], "then": [ON], "else": [PUMP]}
+    assert shown(automation({"n": "a"}, step))[1]
+
+
+def test_zone_may_contain_persons():
+    test = "{{ expand(wer) | selectattr('domain','eq','person') | list | count > 0 }}"
+    assert shown(automation({"wer": ["zone.home"]}, when(test)))[0]
+
+
+def test_steps_after_a_settled_stop_are_gone():
+    result = automation({"an": True}, when("{{ an }}", [{"stop": "fertig"}]), ON)
+    assert not shown(result)[0]
+
+
+def test_variables_are_read_in_order():
+    step = {"if": ["{{ b }}"], "then": [ON], "else": [PUMP]}
+    assert shown(automation({"b": "{{ a | length > 0 }}", "a": [1]}, step)) == (True, True)
+
+
+def test_device_condition_names_its_duration():
+    condition = {
+        "condition": "device",
+        "domain": "light",
+        "device_id": "d",
+        "type": "is_on",
+        "entity_id": "light.a",
+        "for": {"minutes": 3},
+    }
+    config = {"triggers": [], "conditions": [condition], "actions": [ON]}
+    assert "seit mindestens 3 Minuten" in " ".join(texts(explain("automation", config)))
 
 
 def test_automation_whose_triggers_all_fail_is_still_shown():

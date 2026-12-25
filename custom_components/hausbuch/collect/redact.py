@@ -43,10 +43,10 @@ import os
 import re
 from typing import Any, NamedTuple
 
+from ..const import REDACTED
 from ..jinja import regions
 
 LEVEL_PUBLIC = "public"
-REDACTED = "•••••"
 SECRETS_FILE = "secrets.yaml"
 
 # ---- Feldnamen ------------------------------------------------------------------------------
@@ -203,7 +203,7 @@ _ENTITY_DOMAINS = frozenset(
 # seinen Zusammenhang erkennbar wäre.
 _HINT = re.compile(
     r"(?i)pass|kennw|pw|pin|code|token|secret|geheim|psk|key|auth|cookie|credential|itude|"
-    r"webhook|hooks\.|login|zugang|anmeld|benutzer|schl(?:ü|ue)ssel|wlan|wifi|curl|mosquitto|mysql|maria|smb|user|://|bot\d"
+    r"webhook|hooks\.|login|zugang|anmeld|benutzer|schl(?:ü|ue)ssel|wlan|wifi|curl|mosquitto|mysql|maria|smb|sudo|redis|ipmi|snmp|openssl|user|://|bot\d"
 )
 _URL_LOGIN = re.compile(
     r"(?i)\b([a-z][a-z0-9+.\-]{0,20}://)[^\s/@:'\"<>]{1,200}:(?!\d{1,5}/)[^\s'\"<>]{0,300}@"
@@ -211,7 +211,7 @@ _URL_LOGIN = re.compile(
 _URL_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]{0,20}://)[^\s/@'\"<>]{1,300}@")
 _URL_QUERY = re.compile(
     r"(?i)((?:[?&;]|(?<=/))(?:[\w\-]{0,40}(?:token|passw\w{0,20}|pass|pas|pwd|secret|api_?key|authkey|"
-    r"psk)|key|code|auth|appid|authsig|sig|signature|user|username|usr|loginuse)=)[^&\s'\"<>#]+"
+    r"psk)|key|code|auth|sid|session|sessionid|jsessionid|hash|subscription-key|appid|authsig|sig|signature|user|username|usr|loginuse)=)[^&\s'\"<>#]+"
 )
 _WEBHOOKS = re.compile(
     r"(?i)(/api/webhook/|hooks\.slack\.com/\w{1,20}/|discord(?:app)?\.com/api/(?:v\d{1,3}/)?webhooks/|"
@@ -228,7 +228,19 @@ _LOGIN = re.compile(
     r"(?i)(\b(?:login|logins|zugang|zugangsdaten|anmeldung|benutzer|user)\b[\s:=*_`]{1,9}"
     r"(?=[\w.@\-]*+:)[\w.@\-]*[^\W\d][\w.@\-]*:)(?!//)[^\s'\",;]+"
 )
+# Lange Stücke aus Buchstaben und Ziffern im Pfad einer Adresse sind fast immer Schlüssel.
+_URL_PATH_KEY = re.compile(
+    r"(?i)(\b[a-z][a-z0-9+.\-]{0,20}://[^\s'\"<>?#]{0,300}?/(?:private-)?)"
+    r"(?=[\w\-]*\d)(?=[\w\-]*[a-z])[\w\-]{20,}(?=[/?#\s'\"<>]|$)"
+)
 _COMMANDS = (
+    re.compile(
+        r"(\b(?:redis-cli\b[^|;\n]{0,300}?\s-a|ipmitool\b[^|;\n]{0,300}?\s-P|"
+        r"snmp\w{1,12}\b[^|;\n]{0,300}?\s-c|openssl\b[^|;\n]{0,300}?\s-k|"
+        r"curl\b[^|;\n]{0,300}?\s(?:-b|--cookie))\s{1,9})(?:'[^']*'|\"[^\"]*\"|\S+)"
+    ),
+    re.compile(r"((?<!\S)--key[\s=]{1,9})(?!-)(?:'[^']*'|\"[^\"]*\"|[^\s{]\S*)"),
+    re.compile(r"(\becho\s{1,9})(?:'[^']*'|\"[^\"]*\"|\S+)(?=\s{0,9}\|\s{0,9}sudo\s[^|]{0,60}-S)"),
     re.compile(r"(\s(?:-u|--user|--proxy-user)[\s=]{0,9}['\"]?[^\s:'\"]{1,200}:)[^\s'\"]+"),
     re.compile(r"(\bsshpass\s{1,9}(?:-\w\s{1,9}){0,4}?-p\s{0,9})(?:'[^']*'|\"[^\"]*\"|\S+)"),
     re.compile(
@@ -768,6 +780,7 @@ def scrub_text(text: str, context: RedactionContext | None = None) -> str:
         text = _URL_USERINFO.sub(rf"\1{REDACTED}@", text)
     if "=" in text:
         text = _URL_QUERY.sub(rf"\1{REDACTED}", text)
+        text = _URL_PATH_KEY.sub(rf"\1{REDACTED}", text)
     if "/" in text:
         text = _WEBHOOKS.sub(rf"\1{REDACTED}", text)
     if len(text) > 12:
