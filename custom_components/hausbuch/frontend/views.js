@@ -147,12 +147,15 @@ function rooms(app, id) {
   book.areas.forEach((a) => { const f = a.floor || ""; floors.set(f, [...(floors.get(f) || []), a]); });
   const room = (a) => {
     const logic = a.objects.filter((o) => LOGIC.has(kindOf(app, o)));
+    const also = (a.also || []).filter((x) => LOGIC.has(kindOf(app, x.id)));
     const topics = book.chapters.filter((c) => c.areas.includes(a.id));
     const d = h("details", { class: "room", open: a.id === id || app.ui.open.has(`r:${a.id}`), ontoggle: (e) => { app.ui.open[e.target.open ? "add" : "delete"](`r:${a.id}`); if (e.target.open && !body.childNodes.length) fill(); } },
-      h("summary", {}, h("span", { class: "ricon" }, mdi(a.icon) || icon("screen")), h("span", { class: "rname" }, h("b", {}, a.name), h("small", {}, `${t("r.logic", { n: logic.length })}, ${t("r.devices", { n: a.devices || 0 })}`)), icon("down", "chev")));
+      h("summary", {}, h("span", { class: "ricon" }, mdi(a.icon) || icon("screen")), h("span", { class: "rname" }, h("b", {}, a.name), h("small", {}, [t("r.logic", { n: logic.length }), also.length > 0 && t("r.also_n", { n: also.length }), t("r.devices", { n: a.devices || 0 })].filter(Boolean).join(", "))), icon("down", "chev")));
     const body = h("div", { class: "rbody" });
     const fill = () => body.append(topics.length ? h("p", { class: "chips" }, topics.map((c) => app.link(chPath(c.id), { class: `chip c-${colorOf(c.color)}` }, c.title))) : "",
+      logic.length && also.length ? h("h3", {}, t("r.own")) : "",
       logic.length ? h("ul", { class: "plain" }, logic.map((o) => h("li", {}, ref(app, o), book.objects[o].summary && h("p", {}, book.objects[o].summary)))) : h("p", { class: "none" }, t("r.nothing")),
+      also.length ? h("div", { class: "also" }, h("h3", {}, t("r.also")), h("p", { class: "none" }, t("r.also_t")), h("ul", { class: "plain" }, also.map((x) => h("li", {}, ref(app, x.id), h("small", {}, ` ${t("r.via")} `, x.via.map((v, i) => [i > 0 && ", ", ref(app, v)])))))) : "",
       h("div", { class: "row" }, app.link(`/hausbuch/lookup/${encodeURIComponent(a.id)}`, { class: "btn" }, t("r.entities")), app.link(a.link, { class: "btn quiet" }, icon("out"), t("src.open"))));
     if (d.open) fill();
     d.append(body);

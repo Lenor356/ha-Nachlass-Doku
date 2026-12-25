@@ -33,6 +33,7 @@ VIEWS = {
     "chapter-big": "case=big&path=/chapter/ch-x0",
     "rest": "path=/chapter/ch-rest",
     "object": "path=/object/automation.flur_licht",
+    "deep": "path=/object/automation.alles_aus",
     "rooms": "path=/rooms/flur",
     "lookup": "case=big&path=/lookup",
     "parts": "path=/parts",

@@ -563,19 +563,18 @@ def complete(
     limits = _limits(members, objects, graph, dynamic, language)
     if total > len(chart["nodes"]):
         limits.append(t(language, "limit.flow", shown=len(chart["nodes"]), total=total))
-    areas = Counter(
-        area
-        for member in members
-        for area in {
-            area_of.get(member),
-            *(
-                area_of.get(e["to"])
-                for e in graph.out.get(member, ())
-                if e["type"] in ("controls", "triggers")
-            ),
+    # Räume, in denen das Thema zu Hause ist. Wohin es sonst noch wirkt, steht beim Raum.
+    areas: Counter[str] = Counter()
+    for member in members:
+        reach = {
+            area
+            for e in graph.out.get(member, ())
+            if e["type"] in ("controls", "triggers") and (area := area_of.get(e["to"]))
         }
-        if area
-    )
+        if own := area_of.get(member):
+            areas[own] += 1
+        elif len(reach) == 1:
+            areas[reach.pop()] += 1
     member_set = set(members)
     return {
         "id": chapter["id"],

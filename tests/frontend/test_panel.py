@@ -399,6 +399,22 @@ def run():
         assert page.locator(".proof li").count() == 2
         assert page.locator(".hints p").count() == 1
         assert "beginnt der Ablauf von vorn" in page.locator(".sec-flow").inner_text()
+        assert page.locator(".lanes > .lane").count() == 3
+        page.close()
+
+        # Ablaufbild: Verzweigungen als Spuren, viele Nachbarn gesammelt statt weggelassen
+        page = page_for("path=/object/automation.alles_aus")
+        assert page.locator(".lanes > .lane").count() == 4
+        assert page.locator(".scard").count() == 12
+        page.wait_for_selector(".flow .node")
+        names = " ".join(page.locator(".flow .node title").all_text_contents())
+        assert "probe_8" in names and "switch.probe_5" in names
+        page.close()
+
+        # Räume: was hierher gehört und was nur hierher wirkt, mit Grund
+        page = page_for("path=/rooms/flur")
+        also = page.locator("details.room[open] .also").inner_text()
+        assert "Zirkulation" in also and "Bewegung Flur" in also
         page.close()
         page = page_for("path=/object/script.sanft_dimmen")
         assert page.locator(".proof, .hints").count() == 0

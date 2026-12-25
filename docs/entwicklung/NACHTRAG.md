@@ -44,3 +44,13 @@
 - `meta.version` und `baseline.version` tragen die Fassung des Hausbuchs. Weicht sie beim Start ab, wird neu gelesen, und
   Integrationen und Apps gelten für diesen einen Vergleich als unverändert.
 - Fassung zum Weitergeben: nur Name und Kurztext.
+
+## Räume und Ablaufbild (0.5.0)
+- `areas[].objects`: was im Raum zu Hause ist (eigener Bereich in HA, sonst der einzige Raum, den es berührt).
+  `areas[].also: [{id, via:[…]}]`: was woanders hingehört, hier aber etwas schaltet oder als Auslöser nutzt.
+  Für die Räume eines Themas zählt dieselbe Regel.
+- `steps[].kind` (`trigger|condition|guard|choose|case|if|else|repeat|parallel|sequence|wait|stop|message|script|scene|
+  event|variables|do|hint`) steuert Symbol und Spuren. Fehlt es (altes Buch), gilt die Phase.
+- Feste Werte aus `variables` einer Automation (etwa Blueprint-Einstellungen) werden eingesetzt. Zweige, die damit nie
+  laufen, fehlen in den Schritten; ein Hinweis nennt ihre Zahl. Bei Skripten geschieht das nicht, weil der Aufrufer jede
+  Variable überschreiben kann. Es wird nie eine Vorlage ausgeführt, sondern nur Vergleiche fester Werte.

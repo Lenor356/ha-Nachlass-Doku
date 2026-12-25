@@ -1,6 +1,6 @@
 // Themen- und Objektseite. Überschriften stehen wie Randtitel links neben dem Text.
 const Q = new URL(import.meta.url).search;
-const { h, icon, chunked, colorOf, LOGIC } = await import(`./base.js${Q}`);
+const { h, icon, mdi, chunked, colorOf, LOGIC } = await import(`./base.js${Q}`);
 const { vignette } = await import(`./house.js${Q}`);
 const { flowView } = await import(`./flow.js${Q}`);
 const { origin, prose, button, question, noteEditor, reasonBlock, reasonEditor, editDialog, moveDialog, finding, ref, opener, nameOf, kindOf, source, loadMany, chPath } = await import(`./common.js${Q}`);
@@ -26,6 +26,22 @@ function sentence(app, text, ids) {
   return [parts, rest];
 }
 
+const MARK = { trigger: "play", condition: "filter", guard: "filter", choose: "branch", if: "branch", case: "check", else: "right", repeat: "refresh", parallel: "both", sequence: "menu", wait: "auto", stop: "stop", message: "msg", script: "play", scene: "spark", event: "spark", variables: "pen", do: "toggle" };
+const THING = { light: "lightbulb", cover: "window-shutter", climate: "thermostat", water_heater: "water-boiler", media_player: "speaker", fan: "fan", lock: "lock", vacuum: "robot-vacuum", valve: "pipe-valve", camera: "cctv", humidifier: "air-humidifier", lawn_mower: "robot-mower", alarm_control_panel: "shield-home" };
+
+/** Flache Schrittliste nach Tiefe zu einem Baum ordnen. */
+function tree(list) {
+  const top = { kids: [] }, path = [[-1, top]];
+  for (const s of list) {
+    const d = s.depth || 0, node = { s, kids: [] };
+    while (path.length > 1 && path.at(-1)[0] >= d) path.pop();
+    path.at(-1)[1].kids.push(node);
+    path.push([d, node]);
+  }
+  return top.kids;
+}
+
+/** Ablaufbild: Karten an einer Leitung, Verzweigungen als Spuren nebeneinander. */
 export function steps(app, list, paper) {
   const { t } = app;
   if (!list?.length) return h("p", { class: "none" }, t("step.none"));
@@ -33,14 +49,49 @@ export function steps(app, list, paper) {
   const hints = list.filter((s) => String(s.no) === "0");
   const groups = [];
   list.filter((s) => !hints.includes(s)).forEach((s) => { const p = ["trigger", "condition", "action"].includes(s.phase) ? s.phase : "action"; if (groups.at(-1)?.phase !== p) groups.push({ phase: p, items: [] }); groups.at(-1).items.push(s); });
-  return h("div", { class: "steps" }, hints.length > 0 && h("div", { class: "hints" }, hints.map((s) => h("p", {}, s.text))), groups.map((g) => h("section", { class: `ph ph-${g.phase}` }, h("h4", {}, t(`step.${g.phase}`)),
-    h("ol", {}, g.items.map((s) => {
-      const [words, ents] = paper ? [s.text, []] : sentence(app, s.text, new Set(s.entities || []));
-      return h("li", { class: s.disabled ? "off" : null, vars: { "--d": Math.min(5, s.depth || 0) } }, h("span", { class: "no" }, s.no || ""), h("div", {}, h("p", {}, words, s.disabled && h("span", { class: "tag" }, t("step.off"))),
+  const kindOfStep = (s) => (MARK[s.kind] ? s.kind : MARK[s.phase] ? s.phase : "do");
+  const card = (s) => {
+    const [words, ents] = paper ? [s.text, []] : sentence(app, s.text, new Set(s.entities || []));
+    const kind = kindOfStep(s), thing = kind === "do" && THING[String(s.entities?.[0] || "").split(".")[0]];
+    return h("div", { class: `scard${s.disabled ? " off" : ""}` }, h("span", { class: "mark" }, (thing && !paper && mdi(`mdi:${thing}`)) || icon(MARK[kind])),
+      h("div", {}, h("p", {}, h("span", { class: "no" }, s.no || ""), " ", h("span", { class: "say" }, words), s.disabled && h("span", { class: "tag" }, t("step.off"))),
         s.note && h("p", { class: "snote" }, s.note, " ", origin(app, "ha_note")),
         ents.length > 0 && h("p", { class: "ents" }, ents.slice(0, 6).map((e) => ref(app, e, { class: "ent" })), ents.length > 6 && ` +${ents.length - 6}`),
         s.code && (paper ? h("pre", {}, s.code) : h("details", {}, h("summary", {}, t("step.code")), h("pre", {}, s.code)))));
-    })))));
+  };
+  const line = (nodes) => h("ol", { class: "rail" }, nodes.map(item));
+  const item = (n) => {
+    const kind = kindOfStep(n.s), last = n.kids.at(-1);
+    let below = null;
+    if (kind === "choose" && n.kids.length) below = h("ol", { class: "lanes" }, n.kids.map(item));
+    else if (kind === "if" && last?.s.kind === "else") below = h("ol", { class: "lanes" }, h("li", { class: "st lane yes" }, line(n.kids.slice(0, -1))), item(last));
+    else if (n.kids.length) below = line(n.kids);
+    return h("li", { class: `st st-${kind}${["case", "else"].includes(kind) ? " lane" : ""}` }, card(n.s), below);
+  };
+  return h("div", { class: "steps" }, hints.length > 0 && h("div", { class: "hints" }, hints.map((s) => h("p", {}, s.text))),
+    groups.map((g) => h("section", { class: `ph ph-${g.phase}` }, h("h4", {}, t(`step.${g.phase}`)), line(tree(g.items)))));
+}
+
+/** Nachbarn fürs Schaubild. Sind es zu viele, stehen gleichartige gemeinsam in einem Kasten. */
+export function around(app, o, edges, turned) {
+  const seen = new Map();
+  for (const e of edges) {
+    const id = e.from === o.id ? e.to : e.from, turn = turned.includes(e.type);
+    const from = turn ? e.to : e.from, soft = ["checks", "reads", "shows", "contains"].includes(e.type);
+    const key = `${id}\n${from === o.id}`;
+    if (id !== o.id && (!seen.has(key) || !soft)) seen.set(key, { id, out: from === o.id, type: e.type, soft });
+  }
+  const all = [...seen.values()], nodes = [{ id: o.id, label: o.name, kind: o.kind }], out = [], known = new Set([o.id]);
+  const put = (id, label, kind, x) => { if (!known.has(id)) { known.add(id); nodes.push({ id, label, kind }); } out.push(x.out ? { from: o.id, to: id, type: x.type } : { from: id, to: o.id, type: x.type }); };
+  const word = (id) => { const k = kindOf(app, id), d = id.split(".")[0]; return (k === "entity" && app.hass.localize?.(`component.${d}.entity_component._.name`)) || (k === "entity" ? d : t(`k.${k}`)); };
+  const { t } = app;
+  const many = new Set(all.map((x) => x.id)).size > 11, sets = new Map();
+  all.forEach((x) => { const key = many ? `${x.out}${x.soft}${word(x.id)}` : `${x.id}${x.out}`; sets.set(key, [...(sets.get(key) || []), x]); });
+  for (const [key, xs] of sets) {
+    if (xs.length === 1) put(xs[0].id, nameOf(app, xs[0].id), kindOf(app, xs[0].id), xs[0]);
+    else put(`group:${key}`, t("flow.group", { n: xs.length, k: word(xs[0].id), x: xs.map((x) => nameOf(app, x.id)).join(", ") }), kindOf(app, xs[0].id), xs[0]);
+  }
+  return { nodes, edges: out };
 }
 
 function whereRow(app, o) {
@@ -246,14 +297,8 @@ export function object(app, o) {
     const causes = [...out.filter((e) => READS.includes(e.type)).map((e) => ["out", e]), ...into.filter((e) => !READS.includes(e.type)).map((e) => ["in", e])];
     const effects = [...out.filter((e) => !READS.includes(e.type)).map((e) => ["out", e]), ...into.filter((e) => READS.includes(e.type)).map((e) => ["in", e])];
     // Auslöser stehen als Kante „von der Automation zum Auslöser“; im Bild sollen sie von links kommen.
-    const near = new Map([[o.id, { id: o.id, label: o.name, kind: o.kind }]]), es = [];
-    for (const e of [...into, ...out]) {
-      const other = e.from === o.id ? e.to : e.from;
-      if (!near.has(other)) { if (near.size > 11) continue; near.set(other, { id: other, label: nameOf(app, other), kind: kindOf(app, other) }); }
-      const turn = READS.includes(e.type);
-      es.push({ from: turn ? e.to : e.from, to: turn ? e.from : e.to, type: e.type });
-    }
-    const pic = es.length > 1 ? flowView(app, { nodes: [...near.values()], edges: es }, (n) => (n.id === o.id ? null : opener(app, n.id))) : null;
+    const near = around(app, o, [...into, ...out], READS);
+    const pic = near.edges.length > 1 ? flowView(app, near, (n) => (n.id === o.id || n.id.startsWith("group:") ? null : opener(app, n.id))) : null;
     const texts = (f.texts || []).filter((x) => x.text);
     const fs = (f.findings || []).map((id) => book.findings.find((x) => x.id === id)).filter((x) => x && !x.ignored);
     const qs = h("div", { class: "stack" });

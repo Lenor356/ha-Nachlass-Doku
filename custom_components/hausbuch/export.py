@@ -148,6 +148,7 @@ _LABELS = {
     "devices": ("Geräte", "Devices"),
     "entities": ("Entitäten", "Entities"),
     "flows": ("Abläufe", "Routines"),
+    "also_here": ("Wirkt auch hierher", "Also acts here"),
     "integrations": ("Integrationen", "Integrations"),
     "integration": ("Integration", "Integration"),
     "findings": ("Auffälligkeiten", "Things to check"),
@@ -470,10 +471,11 @@ class _Document:
                 [a["floor"] or "–"],
                 [self.number(a["devices"])],
                 self.refs(a["objects"], 12),
+                self.refs([x["id"] for x in a.get("also", ())], 12),
             ]
             for a in self.book["areas"]
         ]
-        head = [self.label(k) for k in ("room", "floor", "devices", "flows")]
+        head = [self.label(k) for k in ("room", "floor", "devices", "flows", "also_here")]
         self.blocks.append(("table", head, rows))
 
     def _findings(self) -> None:

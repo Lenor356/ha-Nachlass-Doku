@@ -679,16 +679,25 @@ class Builder:
         return items, complete
 
     def _areas(self, visible: Mapping[str, dict[str, Any]]) -> list[dict[str, Any]]:
-        touched: dict[str, dict[str, None]] = defaultdict(dict)
+        here: dict[str, list[str]] = defaultdict(list)
+        also: dict[str, dict[str, list[str]]] = defaultdict(dict)
         for object_id, obj in visible.items():
             if obj["kind"] not in (*LOGIC_KINDS, "helper"):
                 continue
-            if obj["area"]:
-                touched[obj["area"]][object_id] = None
+            # Räume, in die ein Ablauf hineinwirkt, mit dem, was er dort anfasst
+            reach: dict[str, dict[str, None]] = defaultdict(dict)
             for edge in obj["edges_out"]:
                 if edge["type"] in ("controls", "triggers") and edge["to"] in visible:
                     if area := visible[edge["to"]]["area"]:
-                        touched[area][object_id] = None
+                        reach[area][edge["to"]] = None
+            # Zuhause ist er im Raum, der in HA eingetragen ist, sonst im einzigen, den er berührt.
+            home = obj["area"] or (next(iter(reach)) if len(reach) == 1 else None)
+            if home:
+                here[home].append(object_id)
+            for area, things in reach.items():
+                if area != home:
+                    entities = [x for x in things if not x.startswith("device:")]
+                    also[area][object_id] = (entities or list(things))[:4]
         devices = Counter(d.area_id for d in self.snap.devices if d.area_id)
         result = []
         for area in self.snap.areas:
@@ -702,7 +711,8 @@ class Builder:
                     "icon": area.icon,
                     "link": object_link("area", area.id, None, None),
                     "devices": devices.get(area.id, 0),
-                    "objects": list(touched.get(area.id, ())),
+                    "objects": here.get(area.id, []),
+                    "also": [{"id": o, "via": via} for o, via in also.get(area.id, {}).items()],
                 }
             )
         return sorted(

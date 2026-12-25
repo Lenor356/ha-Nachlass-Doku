@@ -18,7 +18,7 @@ import re
 from types import ModuleType
 from typing import Any
 
-from ..jinja import fixed_variables, outcome
+from ..jinja import constant_variables, fixed_variables, outcome
 from . import texts_de, texts_en
 from .templates import TemplateReader, is_template
 
@@ -115,6 +115,9 @@ class Phrases:
         self.reader = TemplateReader(self)
         self.codes: list[str] = []
         self.triggers: dict[str, int] = {}
+        # Was die Konfiguration an Namen kennt: ("field" | "var", Bezeichnung)
+        self.variable_names: dict[str, tuple[str, str]] = {}
+        self.constants: dict[str, Any] = {}
         self.short = False
 
     # -- Grundbausteine -----------------------------------------------------------------------
@@ -506,7 +509,35 @@ class _Explainer(Phrases):
         # Eingesetzte Vorlagen enthalten ``use_blueprint`` nicht mehr, die Quelle nennt sie noch
         self.blueprint_path: str | None = None
         self.skipped = 0
+        self.never = 0  # Schritte, die mit den Einstellungen nie laufen
         self.variables: dict[str, Any] = {}
+
+    def learn_names(self, config: Mapping[str, Any], kind: str) -> None:
+        """Angaben beim Aufruf, Zwischenwerte und feste Einstellungen kennenlernen."""
+        names: dict[str, tuple[str, str]] = {}
+
+        def visit(node: Any, depth: int) -> None:
+            if depth > 40:
+                return
+            if isinstance(node, Mapping):
+                for key in ("variables", "trigger_variables"):
+                    for name in _mapping(node.get(key)):
+                        names.setdefault(str(name), ("var", self.quote(name)))
+                if isinstance(answer := node.get("response_variable"), str):
+                    names.setdefault(answer, ("var", self.quote(answer)))
+                for key, value in node.items():
+                    if key not in ("data", "service_data"):
+                        visit(value, depth + 1)
+            elif isinstance(node, (list, tuple)):
+                for value in node:
+                    visit(value, depth + 1)
+
+        visit(config, 0)
+        for name, field in _mapping(config.get("fields")).items():
+            names[str(name)] = ("field", self.quote(_mapping(field).get("name") or name))
+        self.variable_names = names
+        # Bei einem Skript kann der Aufrufer jede Variable überschreiben.
+        self.constants = constant_variables(config) if kind == "automation" else {}
 
     # -- Ziele --------------------------------------------------------------------------------
 
@@ -1216,6 +1247,9 @@ class _Explainer(Phrases):
         items = self._active(items)
         if not items:
             return self.t("nothing_configured")
+        if kind in ("and", "or"):
+            # Was mit den Einstellungen feststeht, muss niemand lesen.
+            items = [x for x in items if self._verdict(x) is not (kind == "and")] or items
         parts = []
         for item in items:
             clause = self.condition(item, depth + 1)
@@ -1238,6 +1272,44 @@ class _Explainer(Phrases):
             word = self.t("and" if kind == "and" else "or")
             return f"{', '.join(parts[:-1])} {word} {parts[-1]}"
         return self.join(parts, "and" if kind == "and" else "or")
+
+    def _verdict(self, raw: Any) -> bool | None:
+        """Ob eine Bedingung mit den festen Einstellungen immer oder nie zutrifft."""
+        if not self.constants:
+            return None
+        if isinstance(raw, str):
+            return self.reader.verdict(raw)
+        if (logic := self._logic(raw)) is not None:
+            kind, items = logic
+            found = [self._verdict(x) for x in self._active(items)]
+            if not found:
+                return None
+            if kind == "not":
+                return False if True in found else None if None in found else True
+            stop = kind == "or"
+            return stop if stop in found else None if None in found else not stop
+        if isinstance(raw, Mapping) and raw.get("condition") == "template":
+            template = raw.get("value_template")
+            return self.reader.verdict(template) if isinstance(template, str) else None
+        return None
+
+    def _verdict_all(self, raw: Any) -> bool | None:
+        items = self._active(_as_list(raw))
+        found = [self._verdict(x) for x in items]
+        return False if False in found else True if found and None not in found else None
+
+    def _amount(self, raw: Any, depth: int = 0) -> int:
+        """Grob, wie viele Schritte in einem Ablauf stecken."""
+        if depth > MAX_DEPTH:
+            return 0
+        total = 0
+        for item in _as_list(raw):
+            data = _mapping(item)
+            inner = [data.get(k) for k in ("then", "else", "default", "parallel", "sequence")]
+            inner += [_mapping(x).get("sequence") for x in _as_list(data.get("choose"))]
+            inner.append(_mapping(data.get("repeat")).get("sequence"))
+            total += 1 + sum(self._amount(x, depth + 1) for x in inner if x)
+        return total
 
     def _template_condition(self, template: Any) -> str:
         clause = self.reader.condition(template) if isinstance(template, str) else None
@@ -1554,6 +1626,14 @@ class _Explainer(Phrases):
             # Helligkeit 0 schaltet die Lampe aus
             name = "light.turn_off"
             data = {k: v for k, v in data.items() if k == "transition"}
+        if assigned := re.fullmatch(r"homeassistant\.add_\w+_to_(area|label|floor)", name):
+            # Der Bereich ist hier das Ziel der Zuordnung, nicht das Geschaltete.
+            kind = assigned.group(1)
+            place = _mapping(target).get(f"{kind}_id")
+            only = {k: v for k, v in _mapping(target).items() if k in ("entity_id", "device_id")}
+            shown = self.target(only) or self.t("from_template")
+            where = self.target({f"{kind}_id": place}) if place else self.t("from_template")
+            return self.t("assigns", t=shown, x=self._plain_place(kind, place) or where)
         domain, _, method = name.partition(".")
         phrases = self.x.SERVICES.get(name) or self.x.SERVICES.get(f"{domain}.*")
         if domain == "script" and phrases is None:
@@ -1578,6 +1658,10 @@ class _Explainer(Phrases):
         if raw.get("response_variable") and not self.short:
             text = self.t("result_as", x=text, v=self.tech(raw["response_variable"]))
         return text
+
+    def _plain_place(self, kind: str, value: Any) -> str:
+        items = [x for x in _as_list(value) if isinstance(x, str) and not is_template(x)]
+        return self.join([self._named(kind, x, x) for x in items]) if items else ""
 
     def _with_details(self, text: str, data: Mapping[str, Any]) -> str:
         if self.short or not data:
@@ -1755,6 +1839,7 @@ class _Explainer(Phrases):
         *,
         disabled: bool = False,
         own: Any = None,
+        kind: str | None = None,
     ) -> None:
         """Einen Schritt anhängen. Fehler beim Übersetzen werden zu Code."""
         if len(self.steps) >= MAX_STEPS:
@@ -1786,8 +1871,31 @@ class _Explainer(Phrases):
                 "note": self._note(data),
                 "disabled": bool(disabled or enabled is False),
                 "code": code or None,
+                "kind": kind or self._kind(phase, data),
             }
         )
+
+    def _kind(self, phase: str, data: Mapping[str, Any]) -> str:
+        """Art des Schritts für das Ablaufbild."""
+        if phase in ("trigger", "condition"):
+            return phase
+        for key in ("choose", "if", "repeat", "parallel", "sequence"):
+            if key in data:
+                return key
+        name = self._service_name(data)
+        if name is not None:
+            domain = name.partition(".")[0]
+            if domain in ("notify", "tts", "persistent_notification", "assist_satellite"):
+                return "message"
+            return domain if domain in ("script", "scene") else "do"
+        if "condition" in data or any(key in data for key in _LOGIC):
+            return "guard"
+        if "delay" in data or "wait_template" in data or "wait_for_trigger" in data:
+            return "wait"
+        for key in ("stop", "event", "variables", "scene"):
+            if key in data:
+                return key
+        return "do"
 
     @staticmethod
     def _note(data: Mapping[str, Any]) -> str | None:
@@ -1826,8 +1934,12 @@ class _Explainer(Phrases):
         start: int = 1,
     ) -> None:
         """Bedingungen; Verknüpfungen mit mehreren Teilen werden aufgefächert."""
-        for index, raw in enumerate(items, start):
+        index = start
+        for raw in items:
+            if self._verdict(raw) is True:
+                continue  # mit den Einstellungen immer erfüllt
             self._condition_step(raw, phase, f"{prefix}{index}", depth, lead, disabled)
+            index += 1
 
     def _condition_step(
         self, raw: Any, phase: str, no: str, depth: int, lead: str, disabled: bool
@@ -1860,10 +1972,50 @@ class _Explainer(Phrases):
     ) -> int:
         """Ablauf mit Unterschritten. Liefert die nächste freie Nummer."""
         index = start
-        for item in _as_list(raw):
-            self._action_step(item, f"{prefix}{index}", depth, disabled)
-            index += 1
+        items = _as_list(raw)
+        for number, item in enumerate(items):
+            if _mapping(item).get("enabled") is not False and self._is_guard(item):
+                fixed = self._verdict(item)
+                if fixed is True:
+                    continue
+                if fixed is False:
+                    self.never += self._amount(items[number:])
+                    break
+            live = self._live(item)
+            if live is None:
+                self._action_step(item, f"{prefix}{index}", depth, disabled)
+                index += 1
+            else:
+                # Steht der Zweig schon fest, zählt nur sein Inhalt.
+                self.never += self._amount([item]) - self._amount(live) - 1
+                index = self.action_steps(live, prefix, depth, disabled=disabled, start=index)
         return index
+
+    def _is_guard(self, item: Any) -> bool:
+        if isinstance(item, str):
+            return is_template(item)
+        data = _mapping(item)
+        return self._service_name(data) is None and (
+            "condition" in data or any(key in data for key in _LOGIC)
+        )
+
+    def _live(self, item: Any) -> list[Any] | None:
+        """Inhalt des Zweigs, der mit den Einstellungen sicher läuft; ``None``: noch offen."""
+        data = _mapping(item)
+        if data.get("enabled") is False or not self.constants:
+            return None
+        if "if" in data:
+            fixed = self._verdict_all(data["if"])
+            return None if fixed is None else _as_list(data.get("then" if fixed else "else"))
+        if "choose" in data:
+            for option in _as_list(data["choose"]):
+                fixed = self._verdict_all(_mapping(option).get("conditions"))
+                if fixed is True:
+                    return _as_list(_mapping(option).get("sequence"))
+                if fixed is None:
+                    return None
+            return _as_list(data.get("default"))
+        return None
 
     def _head(
         self,
@@ -1873,8 +2025,9 @@ class _Explainer(Phrases):
         off: bool,
         make: Callable[[], str],
         own: Any,
+        kind: str | None = None,
     ):
-        self.add("action", no, depth, make, raw, disabled=off, own=own)
+        self.add("action", no, depth, make, raw, disabled=off, own=own, kind=kind)
 
     def _action_step(self, raw: Any, no: str, depth: int, disabled: bool) -> None:
         data = _mapping(raw)
@@ -1922,7 +2075,7 @@ class _Explainer(Phrases):
             self.add("action", no, depth, lambda: self.action(data), data, disabled=off)
 
     def _branch(self, title: str, sequence: Any, no: str, depth: int, off: bool) -> None:
-        self.add("action", no, depth, lambda: title, {}, disabled=off)
+        self.add("action", no, depth, lambda: title, {}, disabled=off, kind="else")
         self.action_steps(sequence, f"{no}.", depth + 1, disabled=off)
 
     def _choose_steps(self, data: Mapping[str, Any], no: str, depth: int, off: bool) -> None:
@@ -1930,9 +2083,16 @@ class _Explainer(Phrases):
         head = self.t("choose" if options else "choose_empty")
         self._head(no, depth, data, off, lambda: head, {})
         number = 0
-        for number, raw in enumerate(options, 1):
+        closed = False
+        for raw in options:
             option = _mapping(raw)
             conditions = option.get("conditions")
+            fixed = self._verdict_all(conditions)
+            if closed or fixed is False:
+                self.never += 1 + self._amount(option.get("sequence"))
+                continue
+            closed = fixed is True
+            number += 1
 
             def make(conditions: Any = conditions, number: int = number) -> str:
                 if not _as_list(conditions):
@@ -1940,9 +2100,11 @@ class _Explainer(Phrases):
                 return self.t("case", n=number, x=self.conditions(conditions))
 
             branch = f"{no}.{number}"
-            self._head(branch, depth + 1, option or raw, off, make, conditions or [])
+            self._head(branch, depth + 1, option or raw, off, make, conditions or [], "case")
             self.action_steps(option.get("sequence"), f"{branch}.", depth + 2, disabled=off)
-        if data.get("default"):
+        if closed:
+            self.never += self._amount(data.get("default"))
+        elif data.get("default"):
             self._branch(
                 self.t("otherwise"),
                 data["default"],
@@ -1973,7 +2135,13 @@ class _Explainer(Phrases):
             return parts
         for item in self._active(_as_list(raw)):
             data = _mapping(item)
-            if self._service_name(data) is not None:
+            if self._is_guard(item) and (fixed := self._verdict(item)) is not None:
+                if fixed:
+                    continue
+                break
+            if (live := self._live(item)) is not None:
+                parts += self._story(live, depth + 1)
+            elif self._service_name(data) is not None:
                 parts.append(_Part("do", item))
             elif "choose" in data:
                 parts += self._choice(data, depth)
@@ -2005,8 +2173,11 @@ class _Explainer(Phrases):
     def _choice(self, data: Mapping[str, Any], depth: int) -> list[_Part]:
         branches: list[list[_Part]] = []
         for option in _as_list(data["choose"]):
+            fixed = self._verdict_all(_mapping(option).get("conditions"))
+            if fixed is False:
+                continue
             sequence = self._story(_mapping(option).get("sequence"), depth + 1)
-            if not self._active(_as_list(_mapping(option).get("conditions"))):
+            if fixed or not self._active(_as_list(_mapping(option).get("conditions"))):
                 # Dieser Fall trifft immer zu, die folgenden kommen nie an die Reihe.
                 if not branches:
                     return sequence
@@ -2093,7 +2264,10 @@ class _Explainer(Phrases):
                 if told[0][0].endswith(self.t("sum_maybe", x="").strip()):
                     return told[0]  # einmal sagen genügt
                 return [self.t("sum_maybe", x=told[0][0])]
-            return [self.t("sum_maybe_group", x=self.join(told[0]))]
+            # „nur in bestimmten Fällen“ steht dann schon davor
+            mark = self.t("sum_maybe", x="").strip()
+            inner = [x.removesuffix(mark).rstrip() for x in told[0]]
+            return [self.t("sum_maybe_group", x=self.join(inner))]
         if part.kind == "parallel":
             return [self.t("sum_parallel", x=self._separate(told, "and"))]
         return [self.t("sum_depends", x=self._separate(told, "or"))]
@@ -2122,6 +2296,8 @@ class _Explainer(Phrases):
             or (parts[-1].kind == "do" and "delay" in _mapping(parts[-1].raw))
         ):
             parts.pop()
+        if limit == 3 and all(part.kind in ("do", "stop") for part in parts):
+            limit = 5  # Ein gerader Ablauf bleibt auch mit fünf Schritten lesbar.
         budget = _Budget(limit)
         told = self._tell(parts, budget, 0, True)
         if not told:
@@ -2174,6 +2350,7 @@ class _Explainer(Phrases):
             while items and self._leading_condition(items[0]):
                 conditions.append(items.pop(0))
             action = self.actions_phrase(items)
+            conditions = [x for x in conditions if self._verdict(x) is not True]
             asked = self._conditions_phrase(conditions) if self._active(conditions) else ""
             if is_script:
                 if not action:
@@ -2480,6 +2657,7 @@ def explain_object(obj: dict, names: dict[str, str], language: str) -> dict:
         if isinstance(raw, (list, tuple)) and kind == "script":
             config = {"sequence": raw}
         explainer.variables = fixed_variables(config)
+        explainer.learn_names(config, kind)
         if kind == "automation":
             summary = explainer.automation(config)
         elif kind == "script":
@@ -2492,6 +2670,11 @@ def explain_object(obj: dict, names: dict[str, str], language: str) -> dict:
             label = explainer.x.KINDS.get(kind, "")
             name = explainer.quote(obj.get("name") or obj.get("id") or "?")
             summary = explainer.t("sum_generic", k=label, n=name).strip()
+        if explainer.never:
+            hint = explainer.t(
+                "never_one" if explainer.never == 1 else "never_many", n=explainer.never
+            )
+            explainer.steps.insert(0, _note_step(explainer, hint) | {"no": "0", "kind": "hint"})
     except _Limit:
         summary = summary or _summary_only(explainer, obj)
         explainer.steps.append(_note_step(explainer, explainer.t("truncated", n="…")))
@@ -2524,6 +2707,7 @@ def _note_step(explainer: _Explainer, text: str) -> dict[str, Any]:
         "note": None,
         "disabled": False,
         "code": None,
+        "kind": "hint",
     }
 
 

@@ -159,7 +159,7 @@ function rows(app, nodes, edges, r, total, open) {
 }
 
 export function draw(app, flow, total, open = () => null) {
-  const nodes = (flow?.nodes || []).slice(0, 15);
+  const nodes = (flow?.nodes || []).slice(0, 24);
   const ids = new Set(nodes.map((n) => n.id));
   const seen = new Set();
   const edges = (flow?.edges || []).filter((e) => {

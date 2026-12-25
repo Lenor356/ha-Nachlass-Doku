@@ -289,6 +289,49 @@ def fixed_variables(config: Any) -> dict[str, Any]:
     return {str(k): v for k, v in found.items() if k not in conflicts and _is_fixed(v)}
 
 
+def constant_variables(config: Any) -> dict[str, Any]:
+    """Variablen, deren Wert schon in der Konfiguration feststeht, etwa Blueprint-Einstellungen.
+
+    Alles mit einer Vorlage darin, mehrfach verschieden Gesetztes und Antworten von Aktionen
+    zählt nicht.
+    """
+    found: dict[str, Any] = {}
+    open_names: set[str] = set()
+
+    def visit(node: Any, depth: int) -> None:
+        if depth > 40:
+            return
+        if isinstance(node, Mapping):
+            if isinstance(answer := node.get("response_variable"), str):
+                open_names.add(answer)
+            for name in ("variables", "trigger_variables"):
+                variables = node.get(name)
+                for key, value in variables.items() if isinstance(variables, Mapping) else ():
+                    if (key in found and found[key] != value) or _has_template(value):
+                        open_names.add(key)
+                    found[key] = value
+            for key, value in node.items():
+                if key not in ("data", "service_data", "variables", "trigger_variables"):
+                    visit(value, depth + 1)
+        elif isinstance(node, (list, tuple)):
+            for value in node:
+                visit(value, depth + 1)
+
+    visit(config, 0)
+    return {str(k): v for k, v in found.items() if k not in open_names}
+
+
+def _has_template(value: Any) -> bool:
+    if isinstance(value, str):
+        return "{{" in value or "{%" in value or "{#" in value
+    if isinstance(value, Mapping):
+        # {"__input__": …} ist eine nicht eingesetzte Einstellung: Wert unbekannt.
+        return "__input__" in value or any(_has_template(v) for v in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_has_template(v) for v in value)
+    return not isinstance(value, (bool, int, float, type(None)))
+
+
 def _is_fixed(value: Any) -> bool:
     items = value if isinstance(value, (list, tuple)) else [value]
     return bool(items) and all(isinstance(v, str) and ENTITY.match(v) for v in items)
